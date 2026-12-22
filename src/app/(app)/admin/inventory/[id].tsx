@@ -1,0 +1,128 @@
+import { Ionicons } from '@expo/vector-icons';
+import { Stack, useLocalSearchParams } from 'expo-router';
+import { useState } from 'react';
+import { View } from 'react-native';
+
+import { ItemForm } from '@/components/inventory';
+import { Sheet } from '@/components/pickers';
+import { Badge, Button, Card, ChipSelect, Columns, Empty, Field, FieldRow, Input, Row, Screen, Section, T } from '@/components/ui';
+import { DEPARTMENTS, deptById, userById } from '@/data/master';
+import type { DepartmentId, StockMove } from '@/data/types';
+import { fmtDate, fmtDateTime, fmtMoney } from '@/lib/format';
+import { isExpired, isExpiring, isLow, locationName } from '@/lib/inventory';
+import { C } from '@/lib/theme';
+import { useMe, useStore } from '@/store';
+
+export default function ItemDetail() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const me = useMe()!;
+  const item = useStore((s) => s.inventory.find((i) => i.id === id));
+  const moves = useStore((s) => s.stockMoves);
+  const moveStock = useStore((s) => s.moveStock);
+  const showToast = useStore((s) => s.showToast);
+  const [type, setType] = useState<StockMove['type']>('out');
+  const [qty, setQty] = useState('');
+  const [dept, setDept] = useState<DepartmentId>('oms');
+  const [note, setNote] = useState('');
+  const [editing, setEditing] = useState(false);
+  const canEdit = me.role === 'admin';
+
+  if (!item) return <Empty title="Item not found" />;
+  const history = moves.filter((m) => m.itemId === item.id);
+  const n = Number(qty.replace(/[^\d-]/g, '')) || 0;
+
+  const submit = () => {
+    if (!n) return showToast('Enter a quantity');
+    if (type === 'out' && n > item.stock) return showToast(`Only ${item.stock} ${item.unit} in stock`);
+    moveStock({ itemId: item.id, type, qty: type === 'adjust' ? n : Math.abs(n), departmentId: type === 'out' ? dept : undefined, note: note.trim() || undefined });
+    showToast(type === 'in' ? `Received ${n} ${item.unit}` : type === 'out' ? `Issued ${n} ${item.unit} to ${deptById(dept).short}` : 'Stock adjusted');
+    setQty('');
+    setNote('');
+  };
+
+  return (
+    <Screen maxWidth={1000}>
+      <Stack.Screen options={{ title: item.name }} />
+      <Columns>
+        <Card style={{ gap: 12 }}>
+          <Row style={{ justifyContent: 'space-between' }} wrap>
+            <T variant="h2">{item.name}</T>
+            {canEdit && <Button small variant="secondary" icon="create" title="Edit" onPress={() => setEditing(true)} />}
+          </Row>
+          <Row gap={6} wrap>
+            <Badge text={item.category} />
+            {isLow(item) && <Badge text="Low stock" fg="#92400E" bg="#FEF3C7" icon="trending-down" />}
+            {isExpired(item) && <Badge text="Expired" fg={C.danger} bg={C.dangerSoft} icon="close-circle" />}
+            {isExpiring(item) && <Badge text="Expiring soon" fg="#9A3412" bg="#FFEDD5" icon="hourglass" />}
+          </Row>
+          <T style={{ fontSize: 34, fontWeight: '800' }}>
+            {item.stock} <T variant="muted">{item.unit}</T>
+          </T>
+          <FieldRow basis={140}>
+            <Field label="Reorder level" value={String(item.reorderLevel)} />
+            <Field label="Unit cost" value={fmtMoney(item.unitCost)} />
+            <Field label="Stock value" value={fmtMoney(item.unitCost * item.stock)} />
+          </FieldRow>
+          <FieldRow basis={140}>
+            <Field label="Location" value={locationName(item.location)} />
+            <Field label="Batch" value={item.batch} />
+            <Field label="Expiry" value={item.expiry ? fmtDate(item.expiry) : undefined} />
+          </FieldRow>
+          <Field label="Supplier" value={item.supplier} />
+        </Card>
+
+        {canEdit ? (
+          <Section title="Stock movement">
+            <ChipSelect
+              value={type}
+              onChange={setType}
+              options={[
+                { value: 'out', label: 'Issue to department' },
+                { value: 'in', label: 'Receive / purchase' },
+                { value: 'adjust', label: 'Adjust (±)' },
+              ]}
+            />
+            <Input label={type === 'adjust' ? 'Change (use − for loss/damage)' : `Quantity (${item.unit})`} value={qty} onChangeText={setQty} keyboardType="numbers-and-punctuation" />
+            {type === 'out' && <ChipSelect label="Department" value={dept} onChange={setDept} options={DEPARTMENTS.map((d) => ({ value: d.id, label: d.short }))} />}
+            <Input label="Note" value={note} onChangeText={setNote} placeholder={type === 'in' ? 'Invoice no. / supplier' : type === 'adjust' ? 'Reason (expired, damaged, count correction)' : 'Requested by'} />
+            <Button icon="checkmark" title="Record" onPress={submit} />
+          </Section>
+        ) : (
+          <Card>
+            <T variant="muted">Stock movements are recorded by the admin / store keeper.</T>
+          </Card>
+        )}
+      </Columns>
+
+      <Section title={`History (${history.length})`}>
+        {history.length === 0 && <T variant="muted">No movements yet.</T>}
+        {history.map((m) => (
+          <Row key={m.id} gap={10}>
+            <Ionicons
+              name={m.type === 'in' ? 'arrow-down-circle' : m.type === 'out' ? 'arrow-up-circle' : 'swap-vertical'}
+              size={20}
+              color={m.type === 'in' ? '#16A34A' : m.type === 'out' ? C.primary : '#D97706'}
+            />
+            <View style={{ flex: 1 }}>
+              <T>
+                {m.type === 'in' ? 'Received' : m.type === 'out' ? `Issued to ${m.departmentId ? deptById(m.departmentId).short : '—'}` : 'Adjusted'}
+                {m.note ? <T variant="small"> · {m.note}</T> : null}
+              </T>
+              <T variant="small">
+                {fmtDateTime(m.at)} · {userById(m.by)?.name}
+              </T>
+            </View>
+            <T style={{ fontWeight: '700' }}>
+              {m.type === 'in' ? '+' : m.type === 'out' ? '−' : m.qty > 0 ? '+' : ''}
+              {m.type === 'out' ? m.qty : m.qty}
+            </T>
+          </Row>
+        ))}
+      </Section>
+
+      <Sheet open={editing} onClose={() => setEditing(false)} title="Edit item">
+        <ItemForm value={item} onDone={() => setEditing(false)} />
+      </Sheet>
+    </Screen>
+  );
+}

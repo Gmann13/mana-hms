@@ -1,0 +1,109 @@
+import { Ionicons } from '@expo/vector-icons';
+import { useMemo, useState } from 'react';
+import { Pressable, View } from 'react-native';
+
+import { Sheet } from '@/components/pickers';
+import { Button, Chip, ChipSelect, FieldRow, Input, Row, Screen, SearchBox, Section, T } from '@/components/ui';
+import { DEPARTMENTS } from '@/data/master';
+import type { DepartmentId, Procedure } from '@/data/types';
+import { fmtMoney } from '@/lib/format';
+import { C } from '@/lib/theme';
+import { useMe, useStore } from '@/store';
+
+/** Billing master: procedure price list. Admins and HODs can edit. */
+export default function FeeMaster() {
+  const me = useMe()!;
+  const procedures = useStore((s) => s.procedures);
+  const saveProcedure = useStore((s) => s.saveProcedure);
+  const showToast = useStore((s) => s.showToast);
+  const canEdit = me.role === 'admin' || me.role === 'hod';
+  const [q, setQ] = useState('');
+  const [editing, setEditing] = useState<Procedure | null>(null);
+  const [isNew, setIsNew] = useState(false);
+
+  const groups = useMemo(() => {
+    const t = q.trim().toLowerCase();
+    return DEPARTMENTS.map((d) => ({
+      d,
+      items: procedures.filter((p) => p.departmentId === d.id && (!t || p.name.toLowerCase().includes(t) || p.code.toLowerCase().includes(t))),
+    })).filter((g) => g.items.length);
+  }, [procedures, q]);
+
+  const startNew = () => {
+    setIsNew(true);
+    setEditing({ code: '', name: '', departmentId: me.departments[0] ?? 'opd', fee: 0 });
+  };
+
+  const save = () => {
+    if (!editing) return;
+    const code = editing.code.trim().toUpperCase();
+    if (!code || !editing.name.trim() || editing.fee <= 0) return showToast('Code, name and a fee are required');
+    if (isNew && procedures.some((p) => p.code === code)) return showToast(`Code ${code} already exists`);
+    saveProcedure({ ...editing, code, name: editing.name.trim() });
+    showToast(isNew ? 'Procedure added' : 'Fee updated');
+    setEditing(null);
+  };
+
+  return (
+    <Screen maxWidth={900}>
+      <Row style={{ justifyContent: 'space-between' }} wrap>
+        <T variant="muted">{canEdit ? 'Tap a procedure to change its fee.' : 'Read-only. Admins and HODs can change fees.'}</T>
+        {canEdit && <Button small icon="add" title="Add procedure" onPress={startNew} />}
+      </Row>
+      <SearchBox value={q} onChangeText={setQ} placeholder="Search procedure or code" />
+      {groups.map(({ d, items }) => (
+        <Section key={d.id} title={d.name}>
+          {items.map((p) => (
+            <Pressable
+              key={p.code}
+              disabled={!canEdit}
+              onPress={() => {
+                setIsNew(false);
+                setEditing({ ...p });
+              }}>
+              <Row gap={10}>
+                <T variant="small" style={{ width: 52, fontWeight: '700', color: C.muted }}>
+                  {p.code}
+                </T>
+                <View style={{ flex: 1 }}>
+                  <T>{p.name}</T>
+                  {p.perTooth && <T variant="small">per tooth</T>}
+                </View>
+                <T style={{ fontWeight: '700' }}>{fmtMoney(p.fee)}</T>
+                {canEdit && <Ionicons name="create-outline" size={16} color={C.faint} />}
+              </Row>
+            </Pressable>
+          ))}
+        </Section>
+      ))}
+
+      <Sheet open={!!editing} onClose={() => setEditing(null)} title={isNew ? 'Add procedure' : `Edit ${editing?.code}`}>
+        {editing && (
+          <>
+            <FieldRow>
+              <Input label="Code" required value={editing.code} editable={isNew} onChangeText={(t) => setEditing({ ...editing, code: t })} autoCapitalize="characters" />
+              <Input
+                label="Fee (₹)"
+                required
+                value={editing.fee ? String(editing.fee) : ''}
+                onChangeText={(t) => setEditing({ ...editing, fee: Number(t.replace(/\D/g, '')) || 0 })}
+                keyboardType="number-pad"
+              />
+            </FieldRow>
+            <Input label="Name" required value={editing.name} onChangeText={(t) => setEditing({ ...editing, name: t })} />
+            <ChipSelect
+              label="Department"
+              value={editing.departmentId}
+              onChange={(v: DepartmentId) => setEditing({ ...editing, departmentId: v })}
+              options={DEPARTMENTS.map((d) => ({ value: d.id, label: d.short }))}
+            />
+            <Row gap={6}>
+              <Chip label="Charged per tooth" selected={!!editing.perTooth} onPress={() => setEditing({ ...editing, perTooth: !editing.perTooth })} />
+            </Row>
+            <Button title="Save" icon="checkmark" onPress={save} />
+          </>
+        )}
+      </Sheet>
+    </Screen>
+  );
+}
