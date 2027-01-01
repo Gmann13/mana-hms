@@ -2,12 +2,14 @@ import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, View } from 'react-native';
 
+import { BlockedForm } from '@/components/access';
 import { fmtSlot } from '@/components/appointments';
 import { goBack } from '@/components/nav';
 import { DateField, PatientPicker } from '@/components/pickers';
 import { Avatar, Button, Card, ChipSelect, Empty, FooterBar, Input, Row, Screen, Section, T } from '@/components/ui';
 import { DEPARTMENTS, deptById, TIME_SLOTS } from '@/data/master';
 import type { DepartmentId, Patient } from '@/data/types';
+import { canSeePatient } from '@/lib/access';
 import { dayKey, fmtDate } from '@/lib/format';
 import { C } from '@/lib/theme';
 import { useMe, useStore } from '@/store';
@@ -48,6 +50,7 @@ export default function BookAppointment() {
   const [error, setError] = useState('');
 
   if (params.reschedule && !existing) return <Empty title="Appointment not found" />;
+  if (patient && !canSeePatient(me, patient)) return <BlockedForm patient={patient} form="Appointment" />;
 
   const booked = st.appointments.filter((a) => a.date === date && a.departmentId === dept && a.status !== 'cancelled' && a.id !== existing?.id);
   const clinicians = st.users.filter((u) => u.active).filter((u) => u.role === 'intern' || (u.role === 'pg' && u.departments.includes(dept)));

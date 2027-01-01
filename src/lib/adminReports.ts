@@ -8,6 +8,7 @@ import type { IconName } from '@/components/ui';
 import { DEPARTMENTS, deptById, ROLE_LABEL } from '@/data/master';
 import type { buildSeed } from '@/data/seed';
 import type { DepartmentId, Role, User, Visit } from '@/data/types';
+import { ACTION_LABEL } from './accessLog';
 import { visitTotal } from './billing';
 import { CAMPAIGN_STATUS } from './campaigns';
 import { addDays, dayKey } from './format';
@@ -36,18 +37,22 @@ export interface ReportFilter {
   from: string; // YYYY-MM-DD
   to: string;
   dept: DepartmentId | 'all';
+  /** Search text, lower case; only for reports with a `search` prompt. */
+  q?: string;
 }
 export interface ReportDef {
   id: string;
   title: string;
   text: string;
   icon: IconName;
-  group: 'Main reports' | 'Money' | 'Clinical' | 'Operations';
+  group: 'Main reports' | 'Money' | 'Clinical' | 'Operations' | 'Security';
   /** 'range' = filtered by date; 'now' = the position at this moment. */
   period: 'range' | 'now';
   /** Offers future dates too (bookings). */
   future?: boolean;
   byDept: boolean;
+  /** Shows a search box with this prompt. */
+  search?: string;
   note?: string;
   build: (d: ReportData, f: ReportFilter) => ReportResult;
 }
@@ -672,6 +677,40 @@ const messageReport: ReportDef['build'] = (d, f) => {
   };
 };
 
+const accessReport: ReportDef['build'] = (d, f) => {
+  const x = context(d, f);
+  const list = d.accessLog.filter(
+    (e) => x.inRange(e.at) && (!f.q || [e.byName, e.patientName, e.patientId, e.kind, e.recordId, e.detail, ACTION_LABEL[e.action]].some((t) => t?.toLowerCase().includes(f.q!))),
+  );
+  const role = new Map(d.users.map((u) => [u.id, ROLE_LABEL[u.role]]));
+  const n = (es: typeof list, a: string) => es.filter((e) => e.action === a).length;
+  return {
+    stats: [
+      { label: 'Views', value: n(list, 'view') },
+      { label: 'Prints', value: n(list, 'print') },
+      { label: 'Downloads', value: n(list, 'download') },
+      { label: 'Blocked attempts', value: n(list, 'blocked') },
+    ],
+    tables: [
+      {
+        name: 'Access log',
+        cols: [c('When', 'datetime'), c('User'), c('Role'), c('Action'), c('Record'), c('Record ID'), c('Patient ID'), c('Patient'), c('Details')],
+        rows: list.map((e) => [e.at, e.byName, role.get(e.by), ACTION_LABEL[e.action], e.kind, e.recordId, e.patientId, e.patientName, e.detail]),
+      },
+      {
+        name: 'By user',
+        cols: [c('User'), c('Role'), c('Patients opened', 'number'), c('Views', 'number'), c('Prints', 'number'), c('Downloads', 'number'), c('Blocked', 'number'), c('Last activity', 'datetime')],
+        rows: [...groupBy(list, (e) => e.by)]
+          .map(([id, es]): Cell[] => [
+            es[0].byName, role.get(id), new Set(es.filter((e) => e.action !== 'blocked' && e.patientId).map((e) => e.patientId)).size,
+            n(es, 'view'), n(es, 'print'), n(es, 'download'), n(es, 'blocked'), es[0].at,
+          ])
+          .sort((a, b) => (b[2] as number) - (a[2] as number)),
+      },
+    ],
+  };
+};
+
 const PATIENT_LEVEL = 'Payments are recorded per patient, not per department, so this report covers all departments.';
 
 export const ADMIN_REPORTS: ReportDef[] = [
@@ -705,6 +744,10 @@ export const ADMIN_REPORTS: ReportDef[] = [
   { id: 'campaigns', title: 'Campaign report', text: 'Budget, reach and patients gained per campaign', icon: 'megaphone', group: 'Operations', period: 'range', future: true, byDept: false, build: campaignReport,
     note: 'Includes campaigns running at any point in the period. Patients and billing are to date.' },
   { id: 'messages', title: 'Message report', text: 'SMS and WhatsApp delivery', icon: 'chatbubbles', group: 'Operations', period: 'range', byDept: false, build: messageReport },
+
+  { id: 'access-log', title: 'Access log', text: 'Who opened, printed or downloaded which record', icon: 'eye', group: 'Security', period: 'range', byDept: false, build: accessReport,
+    search: 'Search user, patient name or ID, or record',
+    note: 'Newest first. Repeat views within a minute count once, and the latest 5,000 entries are kept. “Blocked” means an intern tried to open a patient who is not theirs. “Printed” means the print window was opened.' },
 ];
 
 /* ---------- Date presets ---------- */

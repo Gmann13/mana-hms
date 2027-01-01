@@ -3,19 +3,22 @@ import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Pressable } from 'react-native';
 
+import { BlockedForm } from '@/components/access';
 import { goBack } from '@/components/nav';
 import { ProcedurePicker } from '@/components/procedures';
 import { ToothField } from '@/components/teeth';
 import { Badge, Button, ChipSelect, Divider, Empty, FooterBar, Input, Row, Screen, Section, T } from '@/components/ui';
 import { DEPARTMENTS, deptById } from '@/data/master';
 import type { DepartmentId, PlanItem } from '@/data/types';
+import { canSeePatient } from '@/lib/access';
 import { fmtMoney } from '@/lib/format';
 import { C } from '@/lib/theme';
-import { useStore } from '@/store';
+import { useMe, useStore } from '@/store';
 
 /** Create or edit a treatment plan: an ordered list of procedures with an estimate. */
 export default function EditPlan() {
   const { patientId, id } = useLocalSearchParams<{ patientId?: string; id?: string }>();
+  const me = useMe()!;
   const existing = useStore((s) => s.plans.find((p) => p.id === id));
   const patient = useStore((s) => s.patients.find((p) => p.id === (existing?.patientId ?? patientId)));
   const savePlan = useStore((s) => s.savePlan);
@@ -27,6 +30,7 @@ export default function EditPlan() {
   const [dept, setDept] = useState<DepartmentId>(patient?.departmentId === 'opd' ? 'endo' : (patient?.departmentId ?? 'endo'));
 
   if (!patient) return <Empty title="Patient not found" />;
+  if (!canSeePatient(me, patient)) return <BlockedForm patient={patient} form="Treatment plan" />;
   const total = items.reduce((s, i) => s + i.fee, 0);
 
   const save = () => {

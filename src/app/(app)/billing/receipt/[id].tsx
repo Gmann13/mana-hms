@@ -1,26 +1,36 @@
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 
+import { NotYourPatient } from '@/components/access';
 import { Button, Card, Divider, Empty, Field, FieldRow, Row, Screen, T } from '@/components/ui';
 import { userById } from '@/data/master';
+import { canSeePatient } from '@/lib/access';
+import { useLogView } from '@/lib/accessLog';
 import { ledgerFor } from '@/lib/billing';
 import { fmtDateTime, fmtMoney } from '@/lib/format';
 import { esc, printHtml, printPage } from '@/lib/print';
 import { C } from '@/lib/theme';
-import { useStore } from '@/store';
+import { useMe, useStore } from '@/store';
 
 export default function Receipt() {
   const { id } = useLocalSearchParams<{ id: string }>();
+  const me = useMe()!;
   const pay = useStore((s) => s.payments.find((p) => p.id === id));
   const patient = useStore((s) => s.patients.find((p) => p.id === pay?.patientId));
   const visits = useStore((s) => s.visits);
   const payments = useStore((s) => s.payments);
-  if (!pay || !patient) return <Empty title="Receipt not found" />;
+  const logAccess = useStore((s) => s.logAccess);
+  const entry = pay && patient && ({ kind: 'Receipt', recordId: pay.id, patientId: patient.id, patientName: patient.name, detail: pay.receiptNo } as const);
+  useLogView(entry, !!patient && canSeePatient(me, patient));
+
+  if (!pay || !patient || !entry) return <Empty title="Receipt not found" />;
+  if (!canSeePatient(me, patient)) return <NotYourPatient />;
 
   const ledger = ledgerFor(patient.id, visits, payments);
   const by = userById(pay.receivedBy);
 
-  const print = () =>
-    printHtml(
+  const print = () => {
+    logAccess({ ...entry, action: 'print' });
+    return printHtml(
       printPage(
         `Receipt ${pay.receiptNo}`,
         `<h2>Payment receipt</h2>
@@ -39,6 +49,7 @@ export default function Receipt() {
 <div class="sign"><div class="muted">Received by: ${esc(by?.name)}</div><div>Authorised signatory</div></div>`,
       ),
     );
+  };
 
   return (
     <Screen maxWidth={640}>

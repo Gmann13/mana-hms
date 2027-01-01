@@ -3,9 +3,12 @@ import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Image } from 'react-native';
 
+import { NotYourPatient } from '@/components/access';
 import { goBack } from '@/components/nav';
 import { Badge, Button, Card, Empty, Row, Screen, T } from '@/components/ui';
 import { userById } from '@/data/master';
+import { canSeePatient } from '@/lib/access';
+import { useLogView } from '@/lib/accessLog';
 import { isImage, openDocument } from '@/lib/files';
 import { fmtDateTime } from '@/lib/format';
 import { C, useLayout } from '@/lib/theme';
@@ -18,10 +21,15 @@ export default function ViewFile() {
   const patient = useStore((s) => s.patients.find((p) => p.id === file?.patientId));
   const removeAttachment = useStore((s) => s.removeAttachment);
   const showToast = useStore((s) => s.showToast);
+  const logAccess = useStore((s) => s.logAccess);
   const { width } = useLayout();
   const [confirm, setConfirm] = useState(false);
 
-  if (!file || !patient) return <Empty title="File not found" />;
+  const entry = file && patient && ({ kind: 'Attachment', recordId: file.id, patientId: patient.id, patientName: patient.name, detail: `${file.type}: ${file.name}` } as const);
+  useLogView(entry, !!patient && canSeePatient(me, patient));
+
+  if (!file || !patient || !entry) return <Empty title="File not found" />;
+  if (!canSeePatient(me, patient)) return <NotYourPatient />;
   const img = isImage(file.mimeType, file.uri);
   const canDelete = file.addedBy === me.id || me.role !== 'intern';
 
@@ -45,7 +53,15 @@ export default function ViewFile() {
         <Card style={{ alignItems: 'center', gap: 10, paddingVertical: 30 }}>
           <Ionicons name="document-text" size={48} color={C.danger} />
           <T>{file.mimeType ?? 'Document'}</T>
-          <Button icon="open" title="Open document" onPress={() => openDocument(file.uri).catch(() => showToast('Could not open this file'))} />
+          <Button
+            icon="open"
+            title="Open document"
+            onPress={() =>
+              openDocument(file.uri)
+                .then(() => logAccess({ ...entry, action: 'download' }))
+                .catch(() => showToast('Could not open this file'))
+            }
+          />
         </Card>
       )}
       <Row gap={10} wrap style={{ justifyContent: 'flex-end' }}>

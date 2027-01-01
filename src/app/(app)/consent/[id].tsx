@@ -1,21 +1,31 @@
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 
+import { NotYourPatient } from '@/components/access';
 import { signatureSvg, SignatureView } from '@/components/signature';
 import { Button, Card, Divider, Empty, Field, FieldRow, Row, Screen, T } from '@/components/ui';
 import { userById } from '@/data/master';
+import { canSeePatient } from '@/lib/access';
+import { useLogView } from '@/lib/accessLog';
 import { fmtDateTime } from '@/lib/format';
 import { esc, printHtml, printPage } from '@/lib/print';
-import { useStore } from '@/store';
+import { useMe, useStore } from '@/store';
 
 export default function ConsentView() {
   const { id } = useLocalSearchParams<{ id: string }>();
+  const me = useMe()!;
   const c = useStore((s) => s.consents.find((x) => x.id === id));
   const patient = useStore((s) => s.patients.find((p) => p.id === c?.patientId));
-  if (!c || !patient) return <Empty title="Consent not found" />;
+  const logAccess = useStore((s) => s.logAccess);
+  const entry = c && patient && ({ kind: 'Consent', recordId: c.id, patientId: patient.id, patientName: patient.name, detail: c.title } as const);
+  useLogView(entry, !!patient && canSeePatient(me, patient));
+
+  if (!c || !patient || !entry) return <Empty title="Consent not found" />;
+  if (!canSeePatient(me, patient)) return <NotYourPatient />;
   const witness = userById(c.witnessId);
 
-  const print = () =>
-    printHtml(
+  const print = () => {
+    logAccess({ ...entry, action: 'print' });
+    return printHtml(
       printPage(
         c.title,
         `<h2>Consent – ${esc(c.title)}</h2>
@@ -32,6 +42,7 @@ export default function ConsentView() {
 </div>`,
       ),
     );
+  };
 
   return (
     <Screen maxWidth={760}>

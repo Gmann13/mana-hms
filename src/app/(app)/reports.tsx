@@ -108,8 +108,11 @@ export default function Reports() {
 
   const rangeLabel = `${fmtDate(r.start)} – ${fmtDate(new Date().toISOString())}`;
 
-  const print = () =>
-    printHtml(
+  const log = (action: 'print' | 'download', title: string) => st.logAccess({ action, kind: 'Report', recordId: title, detail: rangeLabel });
+
+  const print = () => {
+    log('print', isIntern ? 'Intern logbook' : 'OPD report');
+    return printHtml(
       printPage(
         'Report',
         `<h2>${isIntern ? 'Intern logbook – ' + esc(me.name) : 'OPD report'}</h2>
@@ -125,6 +128,7 @@ export default function Reports() {
 <h2>Intern logbook</h2><table><tr><th>Intern</th><th class="r">Visits</th><th class="r">Procedures</th><th class="r">Approved</th><th class="r">Returned</th></tr>${r.log.map((l) => `<tr><td>${esc(l.u.name)}</td><td class="r">${l.visits}</td><td class="r">${l.procedures}</td><td class="r">${l.approved}</td><td class="r">${l.returned}</td></tr>`).join('')}</table>`,
       ),
     );
+  };
 
   const downloadCsv = () => {
     const rows = [
@@ -136,6 +140,7 @@ export default function Reports() {
     a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
     a.download = `visits-${r.start}.csv`;
     a.click();
+    log('download', 'Visits CSV');
   };
 
   return (

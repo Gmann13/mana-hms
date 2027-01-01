@@ -3,6 +3,7 @@ import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { Image, Pressable, ScrollView, View } from 'react-native';
 
+import { NotYourPatient } from '@/components/access';
 import { AppointmentRow } from '@/components/appointments';
 import { VisitCard } from '@/components/domain';
 import { Sheet } from '@/components/pickers';
@@ -11,6 +12,7 @@ import { Avatar, Badge, Button, Card, Chip, Columns, Empty, Field, FieldRow, Row
 import { deptById, userById } from '@/data/master';
 import type { Patient, Visit } from '@/data/types';
 import { canAssignInterns, canSeePatient } from '@/lib/access';
+import { useLogView } from '@/lib/accessLog';
 import { ledgerFor } from '@/lib/billing';
 import { isImage } from '@/lib/files';
 import { dayKey, fmtDate, fmtDateTime, fmtMoney } from '@/lib/format';
@@ -46,17 +48,10 @@ export default function PatientFile() {
     };
   }, [visitsAll, apptsAll, paymentsAll, plansAll, filesAll, consentsAll, id]);
 
+  useLogView(patient && { kind: 'Patient file', recordId: patient.id, patientId: patient.id, patientName: patient.name }, !!patient && canSeePatient(me, patient));
+
   if (!patient) return <Empty title="Patient not found" />;
-  if (!canSeePatient(me, patient))
-    return (
-      <Screen maxWidth={600}>
-        <Empty
-          icon="lock-closed-outline"
-          title="Not one of your patients"
-          text="This patient is not attached to you. Ask your PG or faculty to attach them if you are treating this patient."
-        />
-      </Screen>
-    );
+  if (!canSeePatient(me, patient)) return <NotYourPatient />;
 
   const openCasePaper = () => {
     const cp = data.files.find((f) => f.type === 'Case paper');

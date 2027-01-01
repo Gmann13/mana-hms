@@ -3,9 +3,10 @@ import { useMemo, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 
 import { DateField } from '@/components/pickers';
-import { Button, Card, Chip, ChipSelect, Empty, FieldRow, Row, Screen, T } from '@/components/ui';
+import { Button, Card, Chip, ChipSelect, Empty, FieldRow, Row, Screen, SearchBox, T } from '@/components/ui';
 import { DEPARTMENTS, deptById } from '@/data/master';
 import type { DepartmentId } from '@/data/types';
+import { useLogView } from '@/lib/accessLog';
 import { ADMIN_REPORTS, ALL_TIME, presetRange, PRESETS, type Preset, type ReportDef, type ReportTable } from '@/lib/adminReports';
 import { saveXlsx } from '@/lib/download';
 import { dayKey, fmtDate, fmtDateTime, fmtMoney } from '@/lib/format';
@@ -42,16 +43,21 @@ function ReportView({ def, adminName }: { def: ReportDef; adminName: string }) {
   const [preset, setPreset] = useState<Preset>('30');
   const [custom, setCustom] = useState(() => presetRange('30'));
   const [dept, setDept] = useState<DepartmentId | 'all'>('all');
+  const [q, setQ] = useState('');
   const [tab, setTab] = useState(0);
   const [busy, setBusy] = useState(false);
 
   const { from, to } = def.period === 'now' ? ALL_TIME : preset === 'custom' ? custom : presetRange(preset);
   const badRange = from > to;
-  const result = useMemo(() => def.build(data, { from, to, dept }), [def, data, from, to, dept]);
+  const query = q.trim();
+  const result = useMemo(() => def.build(data, { from, to, dept, q: query.toLowerCase() }), [def, data, from, to, dept, query]);
+  useLogView({ kind: 'Report', recordId: def.title });
 
   const today = dayKey(new Date());
   const period = def.period === 'now' ? `As of ${fmtDate(today)}` : from === ALL_TIME.from ? 'All time' : from === to ? fmtDate(from) : `${fmtDate(from)} – ${fmtDate(to)}`;
   const scope = def.byDept ? (dept === 'all' ? 'All departments' : deptById(dept).name) : '';
+  const filters = [period, scope, query && `Search: ${query}`].filter(Boolean).join(' · ');
+  const log = (action: 'print' | 'download') => data.logAccess({ action, kind: 'Report', recordId: def.title, detail: filters });
   const fileName = [
     def.id,
     def.byDept && dept !== 'all' && dept,
@@ -67,11 +73,13 @@ function ReportView({ def, adminName }: { def: ReportDef; adminName: string }) {
         ['Report', def.title],
         ['Period', period],
         ...(scope ? [['Department', scope]] : []),
+        ...(query ? [['Search', query]] : []),
         ['Generated', `${fmtDateTime(new Date().toISOString())} by ${adminName}`],
         ...result.stats.map((s) => [s.label, s.money ? fmtMoney(s.value) : s.value]),
         ...(def.note ? [['Note', def.note]] : []),
       ];
       await saveXlsx(`${fileName}.xlsx`, buildXlsx([...result.tables, { name: 'About', cols: [{ label: 'Detail' }, { label: 'Value' }], rows: about }]));
+      log('download');
       data.showToast('Report ready');
     } catch {
       data.showToast('Could not create the file. Please try again.');
@@ -80,12 +88,13 @@ function ReportView({ def, adminName }: { def: ReportDef; adminName: string }) {
     }
   };
 
-  const pdf = () =>
-    printHtml(
+  const pdf = () => {
+    log('print');
+    return printHtml(
       printPage(
         fileName,
         `<style>@page { size: A4 landscape; margin: 10mm; } body { margin: 0; font-size: 11px; } th, td { padding: 5px 4px; } tr { break-inside: avoid; } h2 { margin-top: 14px; }</style>
-<h2>${esc(def.title)}</h2><p class="muted">${esc([period, scope].filter(Boolean).join(' · '))}</p>
+<h2>${esc(def.title)}</h2><p class="muted">${esc(filters)}</p>
 <p>${result.stats.map((s) => `${esc(s.label)}: <b>${s.money ? fmtMoney(s.value) : s.value}</b>`).join(' &nbsp;·&nbsp; ')}</p>
 ${result.tables
   .map((t) => {
@@ -98,6 +107,7 @@ ${result.tables
   .join('')}${def.note ? `<p class="muted">${esc(def.note)}</p>` : ''}`,
       ),
     );
+  };
 
   const table = result.tables[tab];
   const hidden = result.tables.some((t) => t.cols.some((col) => col.excelOnly));
@@ -120,6 +130,7 @@ ${result.tables
         {def.byDept && (
           <ChipSelect label="Department" options={[{ value: 'all', label: 'All' }, ...DEPARTMENTS.map((d) => ({ value: d.id, label: d.short }))]} value={dept} onChange={setDept} />
         )}
+        {def.search && <SearchBox value={q} onChangeText={setQ} placeholder={def.search} />}
         <Row wrap gap={10} style={{ justifyContent: 'space-between' }}>
           <T style={{ fontWeight: '600' }}>{period}</T>
           <Row gap={8} wrap>

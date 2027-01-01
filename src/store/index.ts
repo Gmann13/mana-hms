@@ -11,6 +11,7 @@ import { createJSONStorage, persist } from 'zustand/middleware';
 import { DEPARTMENTS, setUserRegistry } from '@/data/master';
 import { buildSeed } from '@/data/seed';
 import type {
+  AccessEntry,
   Appointment,
   AppointmentStatus,
   Attachment,
@@ -29,6 +30,7 @@ import type {
   User,
   Visit,
 } from '@/data/types';
+import type { AccessInput } from '@/lib/accessLog';
 import { makePatientId } from '@/lib/format';
 import { initialStatus } from '@/lib/workflow';
 
@@ -88,11 +90,17 @@ interface State extends Seed {
   retryMessage: (id: string) => void;
   saveSmsTemplate: (t: SmsTemplate) => void;
 
+  /** Record that the signed-in user opened, printed or downloaded something. */
+  logAccess: (e: AccessInput) => void;
+
   resetDemo: () => void;
   showToast: (text: string) => void;
 }
 
 const now = () => new Date().toISOString();
+
+/** Keeps the log within browser storage limits; the oldest entries drop off first. */
+const MAX_LOG = 5000;
 
 /** Next id like V00042 for a list whose ids share a one-letter prefix. */
 const nextId = (prefix: string, ids: string[], width = 5) =>
@@ -354,7 +362,21 @@ export const useStore = create<State>()(
         },
         saveSmsTemplate: (t) => set((s) => ({ smsTemplates: s.smsTemplates.map((x) => (x.id === t.id ? t : x)) })),
 
-        resetDemo: () => set({ ...buildSeed() }),
+        logAccess: (e) => {
+          const u = userById(get().userId);
+          if (!u) return;
+          const at = now();
+          const log = get().accessLog;
+          // Reloading a page is not a new view: skip repeats within a minute. Prints and downloads always count.
+          const since = new Date(Date.now() - 60000).toISOString();
+          const repeat = (x: AccessEntry) => x.at > since && x.by === u.id && x.action === e.action && x.kind === e.kind && x.recordId === e.recordId;
+          if ((e.action === 'view' || e.action === 'blocked') && log.some(repeat)) return;
+          const entry: AccessEntry = { ...e, id: nextId('L', log.slice(0, 1).map((x) => x.id)), at, by: u.id, byName: u.name };
+          set({ accessLog: [entry, ...log].slice(0, MAX_LOG) });
+        },
+
+        // Any user can reset the demo, so the access log survives it.
+        resetDemo: () => set((s) => ({ ...buildSeed(), accessLog: s.accessLog })),
 
         showToast: (text) => set({ toast: { text, key: Date.now() } }),
       };
@@ -369,7 +391,10 @@ export const useStore = create<State>()(
         return data as Partial<State>;
       },
       // Data saved by an older version of the prototype is replaced with fresh demo data.
-      migrate: (persisted) => ({ ...buildSeed(), userId: (persisted as { userId?: string })?.userId }) as unknown as State,
+      migrate: (persisted) => {
+        const old = persisted as Partial<State> | undefined;
+        return { ...buildSeed(), userId: old?.userId, accessLog: old?.accessLog ?? [] } as unknown as State;
+      },
     },
   ),
 );

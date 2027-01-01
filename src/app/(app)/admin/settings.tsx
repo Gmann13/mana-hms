@@ -22,7 +22,7 @@ const MANAGE: Tile[] = [
   { title: 'Messages', text: 'Reminders, history and templates', icon: 'chatbubbles', href: '/sms' },
   { title: 'Prescription templates', text: 'Saved prescriptions per department', icon: 'medkit', href: '/rx-templates' },
 ];
-const GROUPS: ReportDef['group'][] = ['Main reports', 'Money', 'Clinical', 'Operations'];
+const GROUPS: ReportDef['group'][] = ['Main reports', 'Money', 'Clinical', 'Operations', 'Security'];
 
 /** Admin home: downloadable reports, then everything the admin manages. */
 export default function AdminSettings() {

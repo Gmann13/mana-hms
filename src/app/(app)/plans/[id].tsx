@@ -1,13 +1,16 @@
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { View } from 'react-native';
 
+import { NotYourPatient } from '@/components/access';
 import { toothLabel } from '@/components/teeth';
 import { Badge, Button, Card, Empty, Row, Screen, T } from '@/components/ui';
 import { deptById, userById } from '@/data/master';
 import type { PlanItemStatus } from '@/data/types';
+import { canSeePatient } from '@/lib/access';
+import { useLogView } from '@/lib/accessLog';
 import { fmtDate, fmtMoney } from '@/lib/format';
 import { C } from '@/lib/theme';
-import { useStore } from '@/store';
+import { useMe, useStore } from '@/store';
 
 const ITEM_STATUS: Record<PlanItemStatus, { label: string; fg: string; bg: string; next: PlanItemStatus }> = {
   planned: { label: 'Planned', fg: '#475569', bg: '#F1F5F9', next: 'in_progress' },
@@ -17,11 +20,15 @@ const ITEM_STATUS: Record<PlanItemStatus, { label: string; fg: string; bg: strin
 
 export default function PlanView() {
   const { id } = useLocalSearchParams<{ id: string }>();
+  const me = useMe()!;
   const plan = useStore((s) => s.plans.find((p) => p.id === id));
   const patient = useStore((s) => s.patients.find((p) => p.id === plan?.patientId));
   const appointments = useStore((s) => s.appointments);
   const setItem = useStore((s) => s.setPlanItemStatus);
+  useLogView(plan && patient && { kind: 'Treatment plan', recordId: plan.id, patientId: patient.id, patientName: patient.name, detail: plan.title }, !!patient && canSeePatient(me, patient));
+
   if (!plan || !patient) return <Empty title="Plan not found" />;
+  if (!canSeePatient(me, patient)) return <NotYourPatient />;
 
   const total = plan.items.reduce((s, i) => s + i.fee, 0);
   const done = plan.items.filter((i) => i.status === 'done');

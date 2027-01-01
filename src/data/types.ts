@@ -299,6 +299,20 @@ export interface Message {
   by: string;
 }
 
+/** One line of the access log. Names are copied in, so entries stay readable if a record changes. */
+export interface AccessEntry {
+  id: string;
+  at: string;
+  by: string;
+  byName: string;
+  action: 'view' | 'print' | 'download' | 'blocked';
+  kind: 'Patient file' | 'Visit' | 'Prescription' | 'Attachment' | 'Consent' | 'Receipt' | 'Treatment plan' | 'Messages' | 'Entry form' | 'Report';
+  recordId: string;
+  patientId?: string;
+  patientName?: string;
+  detail?: string;
+}
+
 export interface SmsTemplate {
   id: string;
   kind: MessageKind;

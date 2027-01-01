@@ -5,6 +5,7 @@
 import { addDays, dayKey, makePatientId } from '@/lib/format';
 import { CONSENT_TEMPLATES, DEFAULT_RX_TEMPLATES, HOSPITAL, PROCEDURES, SEED_USERS as USERS, SMS_TEMPLATES_SEED, TIME_SLOTS, deptById } from './master';
 import type {
+  AccessEntry,
   Appointment,
   Attachment,
   Campaign,
@@ -422,7 +423,7 @@ export function buildSeed(now = new Date()) {
   });
 
   const p2 = buildPhase2(patients, visits, now);
-  return { patients, visits, ...p2, ...buildPhase3(patients, visits, p2.appointments, p2.payments, now) };
+  return { patients, visits, ...p2, ...buildPhase3(patients, visits, p2.appointments, p2.payments, now), accessLog: [] as AccessEntry[] };
 }
 
 const SAMPLE_SIGNATURE = {

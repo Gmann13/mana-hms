@@ -3,6 +3,7 @@ import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { View } from 'react-native';
 
+import { NotYourPatient } from '@/components/access';
 import { visitTotal } from '@/components/domain';
 import { summarizeTeeth, toothLabel } from '@/components/teeth';
 import { Badge, Button, Card, Columns, Empty, Field, FieldRow, FooterBar, Input, Row, Screen, Section, StatusBadge, T } from '@/components/ui';
@@ -12,6 +13,7 @@ import { fmtDate, fmtDateTime, fmtMoney } from '@/lib/format';
 import { esc, printHtml, printPage } from '@/lib/print';
 import { C } from '@/lib/theme';
 import { canSeePatient } from '@/lib/access';
+import { useLogView } from '@/lib/accessLog';
 import { canApprove, canResubmit, canVerify } from '@/lib/workflow';
 import { useMe, useStore } from '@/store';
 
@@ -21,12 +23,14 @@ export default function VisitDetail() {
   const v = useStore((s) => s.visits.find((x) => x.id === id));
   const appointments = useStore((s) => s.appointments);
   const patient = useStore((s) => s.patients.find((p) => p.id === v?.patientId));
-  const { verify, approve, returnVisit, showToast } = useStore();
+  const { verify, approve, returnVisit, showToast, logAccess } = useStore();
   const [returning, setReturning] = useState(false);
   const [comment, setComment] = useState('');
 
+  useLogView(v && patient && { kind: 'Visit', recordId: v.id, patientId: patient.id, patientName: patient.name }, !!patient && canSeePatient(me, patient));
+
   if (!v || !patient) return <Empty title="Visit not found" />;
-  if (!canSeePatient(me, patient)) return <Empty icon="lock-closed-outline" title="Not one of your patients" />;
+  if (!canSeePatient(me, patient)) return <NotYourPatient />;
 
   const mayVerify = canVerify(me, v);
   const mayApprove = canApprove(me, v);
@@ -34,8 +38,9 @@ export default function VisitDetail() {
   const total = visitTotal(v);
   const followUpBooked = appointments.some((a) => a.fromVisitId === v.id && a.status !== 'cancelled');
 
-  const printRx = () =>
-    printHtml(
+  const printRx = () => {
+    logAccess({ action: 'print', kind: 'Prescription', recordId: v.id, patientId: patient.id, patientName: patient.name });
+    return printHtml(
       printPage(
         `Prescription ${patient.name}`,
         `<h2>Prescription</h2>
@@ -55,6 +60,7 @@ ${v.followUpDate ? `<p><span class="muted">Review on:</span> <b>${fmtDate(v.foll
 <div class="sign"><div class="muted">Treated by ${esc(userById(v.doctorId)?.name)}${v.approvedBy ? ' · approved by ' + esc(userById(v.approvedBy)?.name) : ''}</div><div>Signature</div></div>`,
       ),
     );
+  };
 
   const footer =
     mayVerify || mayApprove || mayResubmit ? (

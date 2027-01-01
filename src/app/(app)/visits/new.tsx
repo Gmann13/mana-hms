@@ -3,6 +3,7 @@ import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, TextInput, View } from 'react-native';
 
+import { BlockedForm } from '@/components/access';
 import { goBack } from '@/components/nav';
 import { DateField } from '@/components/pickers';
 import { ProcedurePicker } from '@/components/procedures';
@@ -10,6 +11,7 @@ import { ToothField, ToothSelector } from '@/components/teeth';
 import { Badge, Button, Card, Chip, ChipSelect, Columns, Divider, Empty, FieldRow, FooterBar, Input, Row, Screen, Section, T } from '@/components/ui';
 import { COMMON_MEDICINES, DEPARTMENTS, deptById } from '@/data/master';
 import type { DepartmentId, Medicine, ProcedureLine, VisitType, Vitals } from '@/data/types';
+import { canSeePatient } from '@/lib/access';
 import { dayKey, fmtMoney, toDate } from '@/lib/format';
 import { C } from '@/lib/theme';
 import { initialStatus, STATUS_LABEL } from '@/lib/workflow';
@@ -56,6 +58,7 @@ export default function VisitForm() {
   const [errors, setErrors] = useState<string[]>([]);
 
   if (!patient) return <Empty title="Patient not found" />;
+  if (!canSeePatient(me, patient)) return <BlockedForm patient={patient} form="Visit" />;
 
   const lastReturn = existing ? [...existing.history].reverse().find((h) => h.action === 'returned') : undefined;
   const total = procedures.reduce((s, p) => s + p.fee, 0);

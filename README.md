@@ -29,7 +29,7 @@ On the sign-in screen, pick any user to see the app as that role:
 - **Intern** (Rohan, Isha, Karan): sees **only patients attached to them**; registers patients, records visits, books appointments, collects fees. A patient is attached to an intern when the intern registers or treats them, when an appointment is booked with them, or when a PG/faculty/admin attaches them (patient file → Attached interns → Manage).
 - **PG** (one per department): verifies intern records in their department
 - **Faculty / HOD**: gives final approval in their department
-- **Admin**: accounts (including bulk intern batches), inventory, campaigns, and all reports and messages. **Admin settings** has 19 reports to download as Excel or PDF (defined in `src/lib/adminReports.ts`). HODs can view inventory and campaigns.
+- **Admin**: accounts (including bulk intern batches), inventory, campaigns, and all reports and messages. **Admin settings** has 20 reports to download as Excel or PDF (defined in `src/lib/adminReports.ts`), including an access log of who opened, printed or downloaded each record (`src/lib/accessLog.ts`). HODs can view inventory and campaigns.
 
 **Sign-off chain:** Intern records → PG verifies → Faculty/HOD approves. Either reviewer can return a record with a comment. The intern corrects it and resubmits.
 

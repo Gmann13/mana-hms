@@ -3,17 +3,20 @@ import { Stack, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Image, Platform, View } from 'react-native';
 
+import { BlockedForm } from '@/components/access';
 import { goBack } from '@/components/nav';
 import { Button, Card, ChipSelect, Empty, FooterBar, Input, Row, Screen, Section, T } from '@/components/ui';
 import type { AttachmentType } from '@/data/types';
+import { canSeePatient } from '@/lib/access';
 import { isImage, pickDocument, pickImage, takePhoto, type PickedFile } from '@/lib/files';
 import { C } from '@/lib/theme';
-import { useStore } from '@/store';
+import { useMe, useStore } from '@/store';
 
 const TYPES: AttachmentType[] = ['X-ray', 'Report', 'Photo', 'Case paper', 'Consent', 'Other'];
 
 export default function UploadFile() {
   const params = useLocalSearchParams<{ patientId: string; type?: AttachmentType; visitId?: string }>();
+  const me = useMe()!;
   const patient = useStore((s) => s.patients.find((p) => p.id === params.patientId));
   const addAttachment = useStore((s) => s.addAttachment);
   const showToast = useStore((s) => s.showToast);
@@ -23,6 +26,7 @@ export default function UploadFile() {
   const [error, setError] = useState('');
 
   if (!patient) return <Empty title="Patient not found" />;
+  if (!canSeePatient(me, patient)) return <BlockedForm patient={patient} form="Attachment" />;
 
   const run = async (fn: () => Promise<PickedFile | null>) => {
     setError('');

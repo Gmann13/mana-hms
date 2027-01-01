@@ -3,11 +3,13 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, View } from 'react-native';
 
+import { BlockedForm } from '@/components/access';
 import { goBack } from '@/components/nav';
 import { SignaturePad } from '@/components/signature';
 import { Button, Card, ChipSelect, Empty, FooterBar, Input, Row, Screen, Section, T } from '@/components/ui';
 import { CONSENT_TEMPLATES } from '@/data/master';
 import type { Consent, Signature } from '@/data/types';
+import { canSeePatient } from '@/lib/access';
 import { C } from '@/lib/theme';
 import { useMe, useStore } from '@/store';
 
@@ -30,6 +32,7 @@ export default function NewConsent() {
   const [error, setError] = useState('');
 
   if (!patient) return <Empty title="Patient not found" />;
+  if (!canSeePatient(me, patient)) return <BlockedForm patient={patient} form="Consent" />;
 
   const save = () => {
     if (!signerName.trim()) return setError('Enter the name of the person signing');

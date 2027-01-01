@@ -2,21 +2,24 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { View } from 'react-native';
 
+import { BlockedForm } from '@/components/access';
 import { goBack } from '@/components/nav';
 import { PatientPicker } from '@/components/pickers';
 import { toothLabel } from '@/components/teeth';
 import { Button, ChipSelect, Columns, Divider, FieldRow, FooterBar, Input, Row, Screen, Section, T } from '@/components/ui';
 import { deptById } from '@/data/master';
 import type { Patient, PaymentMode } from '@/data/types';
+import { canSeePatient } from '@/lib/access';
 import { ledgerFor } from '@/lib/billing';
 import { fmtDate, fmtMoney } from '@/lib/format';
 import { C } from '@/lib/theme';
-import { useStore } from '@/store';
+import { useMe, useStore } from '@/store';
 
 const MODES: PaymentMode[] = ['Cash', 'UPI', 'Card', 'Insurance'];
 
 export default function CollectPayment() {
   const { patientId } = useLocalSearchParams<{ patientId?: string }>();
+  const me = useMe()!;
   const st = useStore();
   const [patient, setPatient] = useState<Patient | undefined>(st.patients.find((p) => p.id === patientId));
   const ledger = patient ? ledgerFor(patient.id, st.visits, st.payments) : undefined;
@@ -29,6 +32,8 @@ export default function CollectPayment() {
 
   const amt = Number(amount) || 0;
   const conc = Number(concession) || 0;
+
+  if (patient && !canSeePatient(me, patient)) return <BlockedForm patient={patient} form="Payment" />;
 
   const save = () => {
     if (!patient || !ledger) return setError('Choose a patient');

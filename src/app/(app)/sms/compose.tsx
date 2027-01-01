@@ -1,11 +1,13 @@
 import { Stack, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 
+import { NotYourPatient } from '@/components/access';
 import { MessageRow } from '@/components/messages';
 import { Button, ChipSelect, Empty, FooterBar, Input, Row, Screen, Section, T } from '@/components/ui';
 import { deptById } from '@/data/master';
 import type { MessageKind } from '@/data/types';
 import { canSeePatient } from '@/lib/access';
+import { useLogView } from '@/lib/accessLog';
 import { ledgerFor } from '@/lib/billing';
 import { dayKey, fmtMoney } from '@/lib/format';
 import { fillTemplate, smsParts, varsForAppointment } from '@/lib/sms';
@@ -21,8 +23,10 @@ export default function Compose() {
   const [body, setBody] = useState('');
   const [channel, setChannel] = useState<'SMS' | 'WhatsApp'>(patient?.contactPreference === 'WhatsApp' ? 'WhatsApp' : 'SMS');
 
+  useLogView(patient && { kind: 'Messages', recordId: patient.id, patientId: patient.id, patientName: patient.name }, !!patient && canSeePatient(me, patient));
+
   if (!patient) return <Empty title="Patient not found" />;
-  if (!canSeePatient(me, patient)) return <Empty icon="lock-closed-outline" title="Not one of your patients" />;
+  if (!canSeePatient(me, patient)) return <NotYourPatient />;
 
   const history = st.messages.filter((m) => m.patientId === patient.id);
   const nextAppt = st.appointments
