@@ -2,14 +2,15 @@ import { useMemo, useState } from 'react';
 import { View } from 'react-native';
 
 import { CustomFields } from '@/components/customFields';
-import { Sheet } from '@/components/pickers';
+import { askReason, Sheet } from '@/components/pickers';
+import { confirmDelete, RecordChanges } from '@/components/records';
 import { Avatar, Badge, Button, Card, Chip, ChipSelect, Empty, FieldRow, Input, Row, Screen, SearchBox, T } from '@/components/ui';
 import { ROLE_LABEL } from '@/data/master';
 import type { DepartmentId, Role, User } from '@/data/types';
 import { fmtDate } from '@/lib/format';
 import { cleanCustom, useDepartmentOptions, useFormSetup } from '@/lib/masters';
 import { C } from '@/lib/theme';
-import { useMe, useStore } from '@/store';
+import { useMe, useStore, withReason } from '@/store';
 
 type Draft = Omit<User, 'id' | 'createdAt' | 'active'> & { id?: string; active?: boolean };
 const ROLES: Role[] = ['intern', 'pg', 'faculty', 'hod', 'admin'];
@@ -39,7 +40,7 @@ export default function Accounts() {
 
   if (me.role !== 'admin') return <Empty icon="lock-closed-outline" title="Admins only" />;
 
-  const save = () => {
+  const save = async () => {
     if (!draft) return;
     if (!draft.name.trim()) return setError('Name is required');
     if (draft.mobile && !/^\d{10}$/.test(draft.mobile)) return setError('Mobile must be 10 digits');
@@ -49,7 +50,10 @@ export default function Accounts() {
     if (missing) return setError(missing);
     const clean = { ...draft, custom: cleanCustom(draft.custom), name: draft.name.trim(), departments: draft.role === 'intern' || draft.role === 'admin' ? allDepartments.map((d) => d.id) : draft.departments };
     if (draft.id) {
-      updateUser(draft.id, clean);
+      const id = draft.id;
+      const comment = await askReason({ title: `Save changes to ${clean.name}?` });
+      if (!comment) return;
+      withReason(comment, () => updateUser(id, clean));
       showToast('Account updated');
     } else {
       const u = addUser(clean);
@@ -152,9 +156,21 @@ export default function Accounts() {
               {draft.id && draft.id !== me.id && (
                 <Button
                   variant="danger"
+                  icon="trash-outline"
+                  title="Delete"
+                  onPress={async () => {
+                    if (await confirmDelete('users', draft.id!, draft.name)) setDraft(null);
+                  }}
+                />
+              )}
+              {draft.id && draft.id !== me.id && (
+                <Button
+                  variant="secondary"
                   title={draft.active ? 'Deactivate' : 'Reactivate'}
-                  onPress={() => {
-                    updateUser(draft.id!, { active: !draft.active });
+                  onPress={async () => {
+                    const comment = await askReason({ title: `${draft.active ? 'Deactivate' : 'Reactivate'} ${draft.name}?`, action: draft.active ? 'Deactivate' : 'Reactivate' });
+                    if (!comment) return;
+                    withReason(comment, () => updateUser(draft.id!, { active: !draft.active }));
                     showToast(draft.active ? `${draft.name} can no longer sign in` : `${draft.name} reactivated`);
                     setDraft(null);
                   }}
@@ -162,6 +178,7 @@ export default function Accounts() {
               )}
               <Button title="Save" icon="checkmark" onPress={save} />
             </Row>
+            {draft.id && <RecordChanges k="users" id={draft.id} />}
           </>
         )}
       </Sheet>

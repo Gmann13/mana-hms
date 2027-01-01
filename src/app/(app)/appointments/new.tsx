@@ -3,18 +3,18 @@ import { useState } from 'react';
 import { Pressable, View } from 'react-native';
 
 import { BlockedForm } from '@/components/access';
-import { fmtSlot } from '@/components/appointments';
+import { APPT_STATUS, fmtSlot } from '@/components/appointments';
 import { CustomSection } from '@/components/customFields';
 import { goBack } from '@/components/nav';
-import { DateField, PatientPicker } from '@/components/pickers';
+import { askReason, DateField, PatientPicker } from '@/components/pickers';
 import { Avatar, Button, Card, ChipSelect, Empty, FooterBar, Input, Row, Screen, Section, T } from '@/components/ui';
 import { deptById } from '@/data/master';
-import type { CustomValues, DepartmentId, Patient } from '@/data/types';
+import type { AppointmentStatus, CustomValues, DepartmentId, Patient } from '@/data/types';
 import { canSeePatient } from '@/lib/access';
 import { dayKey, fmtDate } from '@/lib/format';
 import { cleanCustom, useDepartmentOptions, useFormSetup, useOptions } from '@/lib/masters';
 import { C } from '@/lib/theme';
-import { useMe, useStore } from '@/store';
+import { useMe, useStore, withReason } from '@/store';
 
 /**
  * Book an appointment.
@@ -22,13 +22,18 @@ import { useMe, useStore } from '@/store';
  *   ?fromVisit=V00012        book the follow-up recorded on a visit
  *   ?planId=T0003&item=1     book a step of a treatment plan
  *   ?reschedule=A00004       move an existing appointment
+ *   ?edit=A00004             change anything about it (admins)
  *   ?date=YYYY-MM-DD         preselect a day (from the schedule)
  */
 export default function BookAppointment() {
-  const params = useLocalSearchParams<{ patientId?: string; fromVisit?: string; planId?: string; item?: string; reschedule?: string; date?: string }>();
+  const params = useLocalSearchParams<{ patientId?: string; fromVisit?: string; planId?: string; item?: string; reschedule?: string; edit?: string; date?: string }>();
   const me = useMe()!;
   const st = useStore();
-  const existing = st.appointments.find((a) => a.id === params.reschedule);
+  const existing = st.appointments.find((a) => a.id === (params.edit ?? params.reschedule));
+  /** Admins can change every detail; rescheduling only moves it. */
+  const full = !!params.edit;
+  const moving = !!existing && !full;
+  const [status, setStatus] = useState<AppointmentStatus>(existing?.status ?? 'scheduled');
   const fromVisit = st.visits.find((v) => v.id === params.fromVisit);
   const plan = st.plans.find((p) => p.id === params.planId);
   const planItem = plan && params.item !== undefined ? plan.items[Number(params.item)] : undefined;
@@ -51,28 +56,42 @@ export default function BookAppointment() {
   const [notes, setNotes] = useState(existing?.notes ?? '');
   const [error, setError] = useState('');
   const setup = useFormSetup('appointment');
-  const [custom, setCustom] = useState<CustomValues>({});
+  const [custom, setCustom] = useState<CustomValues>(existing?.custom ?? {});
   const departments = useDepartmentOptions(dept);
   const slots = useOptions('timeSlots', existing?.time).map((o) => o.value).sort();
 
-  if (params.reschedule && !existing) return <Empty title="Appointment not found" />;
+  if (full && me.role !== 'admin') return <Empty icon="lock-closed-outline" title="Admins only" />;
+  if ((params.reschedule || full) && !existing) return <Empty title="Appointment not found" />;
   if (patient && !canSeePatient(me, patient)) return <BlockedForm patient={patient} form="Appointment" />;
 
   const booked = st.appointments.filter((a) => a.date === date && a.departmentId === dept && a.status !== 'cancelled' && a.id !== existing?.id);
   const clinicians = st.users.filter((u) => u.active).filter((u) => u.role === 'intern' || (u.role === 'pg' && u.departments.includes(dept)));
   const nowHHMM = new Date().toTimeString().slice(0, 5);
 
-  const save = () => {
+  const save = async () => {
     if (!patient) return setError('Choose a patient');
     if (!date) return setError('Choose a date');
     if (!time) return setError('Choose a time slot');
-    if (!existing && !purpose.trim()) return setError('Enter the purpose of the visit');
-    if (!existing) {
+    if (!moving && !purpose.trim()) return setError('Enter the purpose of the visit');
+    if (!moving) {
       const [missing] = setup.check({ clinicianId, notes }, custom);
       if (missing) return setError(missing);
     }
-    if (existing) {
-      st.rescheduleAppointment(existing.id, date, time);
+    if (existing && full) {
+      const comment = await askReason({ title: 'Save changes to this appointment?' });
+      if (!comment) return;
+      st.updateRecord(
+        'appointments',
+        existing.id,
+        { departmentId: dept, date, time, clinicianId, purpose: purpose.trim(), notes: notes.trim() || undefined, status, custom: cleanCustom(custom) },
+        comment,
+      );
+      if (clinicianId) st.attachIntern(patient.id, clinicianId);
+      st.showToast('Appointment updated');
+    } else if (existing) {
+      const comment = await askReason({ title: `Move to ${fmtDate(date)}, ${fmtSlot(time)}?`, action: 'Reschedule' });
+      if (!comment) return;
+      withReason(comment, () => st.rescheduleAppointment(existing.id, date, time));
       st.showToast(`Moved to ${fmtDate(date)}, ${fmtSlot(time)}`);
     } else {
       st.addAppointment({
@@ -98,10 +117,10 @@ export default function BookAppointment() {
       footer={
         <FooterBar>
           <Button title="Cancel" variant="secondary" onPress={() => goBack('/schedule')} />
-          <Button title={existing ? 'Reschedule' : 'Book appointment'} icon="checkmark" onPress={save} />
+          <Button title={full ? 'Save changes' : existing ? 'Reschedule' : 'Book appointment'} icon="checkmark" onPress={save} />
         </FooterBar>
       }>
-      <Stack.Screen options={{ title: existing ? 'Reschedule' : 'Book Appointment' }} />
+      <Stack.Screen options={{ title: full ? 'Edit Appointment' : existing ? 'Reschedule' : 'Book Appointment' }} />
       {!!error && (
         <View style={{ backgroundColor: C.dangerSoft, borderRadius: 10, padding: 12 }}>
           <T style={{ color: C.danger }}>• {error}</T>
@@ -126,7 +145,7 @@ export default function BookAppointment() {
             onAddNew={() => router.push({ pathname: '/patients/new', params: { returnTo: 'appointment', date: date ?? '' } })}
           />
         )}
-        {existing ? (
+        {moving ? (
           <T variant="muted">
             {deptById(existing.departmentId).name} · {existing.purpose}
           </T>
@@ -139,14 +158,14 @@ export default function BookAppointment() {
       </Section>
 
       <Section title="When">
-        <DateField label="Date" required value={date} onChange={(d) => { setDate(d); setTime(undefined); }} minDate={today} quick={[0, 1, 3, 7, 14]} />
+        <DateField label="Date" required value={date} onChange={(d) => { setDate(d); setTime(undefined); }} minDate={full ? undefined : today} quick={[0, 1, 3, 7, 14]} />
         <T variant="label">
           Time slot <T style={{ color: C.danger }}>*</T>
         </T>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
           {slots.map((t) => {
             const n = booked.filter((a) => a.time === t).length;
-            const past = date === today && t < nowHHMM;
+            const past = !full && date === today && t < nowHHMM;
             const sel = t === time;
             return (
               <Pressable
@@ -174,7 +193,12 @@ export default function BookAppointment() {
         <T variant="small">Counts show bookings already in {deptById(dept).short} for this slot.</T>
       </Section>
 
-      {!existing && (setup.on('clinicianId') || setup.on('notes')) && (
+      {full && (
+        <Section title="Status">
+          <ChipSelect value={status} onChange={setStatus} options={(Object.keys(APPT_STATUS) as AppointmentStatus[]).map((k) => ({ value: k, label: APPT_STATUS[k].label }))} />
+        </Section>
+      )}
+      {!moving && (setup.on('clinicianId') || setup.on('notes')) && (
         <Section title="Clinician & notes">
           {setup.on('clinicianId') && (
             <>
@@ -191,7 +215,7 @@ export default function BookAppointment() {
           {setup.on('notes') && <Input label="Notes" required={setup.req('notes')} value={notes} onChangeText={setNotes} />}
         </Section>
       )}
-      {!existing && <CustomSection form="appointment" value={custom} onChange={setCustom} />}
+      {!moving && <CustomSection form="appointment" value={custom} onChange={setCustom} />}
 
       {fromVisit && (
         <Card style={{ backgroundColor: C.primarySoft, borderColor: '#BFE3DC' }}>

@@ -1,11 +1,12 @@
 import { Ionicons } from '@expo/vector-icons';
-import { Stack, useLocalSearchParams } from 'expo-router';
+import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Image, Platform, View } from 'react-native';
 
 import { BlockedForm } from '@/components/access';
 import { CustomFields } from '@/components/customFields';
 import { goBack } from '@/components/nav';
+import { askReason } from '@/components/pickers';
 import { Button, Card, ChipSelect, Empty, FooterBar, Input, Row, Screen, Section, T } from '@/components/ui';
 import type { AttachmentType, CustomValues } from '@/data/types';
 import { canSeePatient } from '@/lib/access';
@@ -14,19 +15,22 @@ import { cleanCustom, useDefaultOption, useFormSetup, useOptions } from '@/lib/m
 import { C } from '@/lib/theme';
 import { useMe, useStore } from '@/store';
 
+/** Add an attachment, or with ?id=… correct its title and type (admins only). */
 export default function UploadFile() {
-  const params = useLocalSearchParams<{ patientId: string; type?: AttachmentType; visitId?: string }>();
+  const params = useLocalSearchParams<{ patientId?: string; type?: AttachmentType; visitId?: string; id?: string }>();
   const me = useMe()!;
-  const patient = useStore((s) => s.patients.find((p) => p.id === params.patientId));
+  const existing = useStore((s) => s.attachments.find((a) => a.id === params.id));
+  const updateRecord = useStore((s) => s.updateRecord);
+  const patient = useStore((s) => s.patients.find((p) => p.id === (existing?.patientId ?? params.patientId)));
   const addAttachment = useStore((s) => s.addAttachment);
   const showToast = useStore((s) => s.showToast);
   const setup = useFormSetup('attachment');
   const firstType = useDefaultOption('attachmentType', 'X-ray');
-  const [type, setType] = useState<AttachmentType>(params.type ?? firstType);
+  const [type, setType] = useState<AttachmentType>(existing?.type ?? params.type ?? firstType);
   const types = useOptions('attachmentType', type);
-  const [custom, setCustom] = useState<CustomValues>({});
-  const [file, setFile] = useState<PickedFile | null>(null);
-  const [name, setName] = useState('');
+  const [custom, setCustom] = useState<CustomValues>(existing?.custom ?? {});
+  const [file, setFile] = useState<PickedFile | null>(existing ? { uri: existing.uri, name: existing.name, mimeType: existing.mimeType } : null);
+  const [name, setName] = useState(existing?.name ?? '');
   const [error, setError] = useState('');
 
   if (!patient) return <Empty title="Patient not found" />;
@@ -45,10 +49,20 @@ export default function UploadFile() {
     }
   };
 
-  const save = () => {
+  if (params.id && me.role !== 'admin') return <Empty icon="lock-closed-outline" title="Admins only" />;
+
+  const save = async () => {
     if (!file) return setError('Choose a file first');
     const [missing] = setup.check({ name }, custom);
     if (missing) return setError(missing);
+    if (existing) {
+      const comment = await askReason({ title: 'Save changes to this attachment?' });
+      if (!comment) return;
+      updateRecord('attachments', existing.id, { type, name: name.trim() || existing.name, custom: cleanCustom(custom) }, comment);
+      showToast('Attachment updated');
+      router.replace(`/files/${existing.id}`);
+      return;
+    }
     addAttachment({ patientId: patient.id, visitId: params.visitId, type, name: name.trim() || file.name, uri: file.uri, mimeType: file.mimeType, custom: cleanCustom(custom) });
     showToast(`${type} added to ${patient.name}'s file`);
     goBack(`/patients/${patient.id}`);
@@ -60,10 +74,10 @@ export default function UploadFile() {
       footer={
         <FooterBar>
           <Button title="Cancel" variant="secondary" onPress={() => goBack(`/patients/${patient.id}`)} />
-          <Button title="Save to file" icon="checkmark" onPress={save} disabled={!file} />
+          <Button title={existing ? 'Save changes' : 'Save to file'} icon="checkmark" onPress={save} disabled={!file} />
         </FooterBar>
       }>
-      <Stack.Screen options={{ title: type === 'Case paper' ? 'Upload Case Paper' : 'Add Attachment' }} />
+      <Stack.Screen options={{ title: existing ? 'Edit Attachment' : type === 'Case paper' ? 'Upload Case Paper' : 'Add Attachment' }} />
       <T variant="muted">
         {patient.name} · {patient.id}
       </T>
@@ -78,11 +92,11 @@ export default function UploadFile() {
         <CustomFields form="attachment" value={custom} onChange={setCustom} />
       </Section>
       <Section title="File">
-        <Row wrap gap={10}>
+        {!existing && <Row wrap gap={10}>
           {Platform.OS !== 'web' && <Button variant="secondary" icon="camera" title="Camera" onPress={() => run(takePhoto)} />}
           <Button variant="secondary" icon="image" title="Photo / image" onPress={() => run(pickImage)} />
           <Button variant="secondary" icon="document" title="PDF / document" onPress={() => run(pickDocument)} />
-        </Row>
+        </Row>}
         {file && (
           <Card style={{ gap: 10, backgroundColor: '#F8FAFC' }}>
             {isImage(file.mimeType, file.uri) ? (

@@ -7,9 +7,10 @@ import { KIND_LABEL, MSG_STATUS } from '@/components/messages';
 import type { IconName } from '@/components/ui';
 import { deptById, ROLE_LABEL } from '@/data/master';
 import type { buildSeed } from '@/data/seed';
-import type { CustomValues, Department, DepartmentId, FormId, Masters, Role, User, Visit } from '@/data/types';
+import type { ChangeEntry, CustomValues, Department, DepartmentId, FormId, Masters, Role, TrashEntry, User, Visit } from '@/data/types';
 import { ACTION_LABEL } from './accessLog';
 import { visitTotal } from './billing';
+import { CHANGE_LABEL } from './changeLog';
 import { CAMPAIGN_STATUS } from './campaigns';
 import { addDays, dayKey } from './format';
 import { isExpired, isExpiring, isLow, locationName } from './inventory';
@@ -17,7 +18,7 @@ import { allOptions, showCustom, sourceName } from './masters';
 import { STATUS_LABEL } from './workflow';
 import type { Cell, CellKind } from './xlsx';
 
-export type ReportData = ReturnType<typeof buildSeed> & { masters: Masters; departments: Department[] };
+export type ReportData = ReturnType<typeof buildSeed> & { masters: Masters; departments: Department[]; changeLog: ChangeEntry[]; trash: TrashEntry[] };
 
 export interface ReportCol {
   label: string;
@@ -81,7 +82,8 @@ function groupBy<X>(xs: X[], key: (x: X) => string) {
 }
 
 function context(d: ReportData, f: ReportFilter) {
-  const users = new Map(d.users.map((u) => [u.id, u]));
+  // Deleted accounts keep their name on the records they worked on.
+  const users = new Map([...d.trash.flatMap((t) => (t.records.users ?? []) as User[]), ...d.users].map((u) => [u.id, u]));
   const patients = new Map(d.patients.map((p) => [p.id, p]));
   const visitsOf = groupBy(d.visits, (v) => v.patientId);
   const paymentsOf = groupBy(d.payments, (p) => p.patientId);
@@ -134,7 +136,7 @@ const patientReport: ReportDef['build'] = (d, f) => {
     const vs = x.visitsOf.get(p.id) ?? [];
     return [
       p.id, p.name, p.age, p.gender, p.mobile, p.email, p.address, short(p.departmentId), p.registeredAt, x.user(p.registeredBy),
-      p.assignedTo.map((id) => x.user(id)).filter(Boolean).join(', '), sourceName(p.source, d.campaigns, d.masters), vs.length, vs.map((v) => v.date).sort().pop(),
+      p.assignedTo.map((id) => x.user(id)).filter(Boolean).join(', '), sourceName(p.source, [...d.campaigns, ...d.trash.flatMap((t) => t.records.campaigns ?? [])], d.masters), vs.length, vs.map((v) => v.date).sort().pop(),
       acc.billed, acc.paid, acc.concession, acc.due, ...extra.vals(p.custom),
     ];
   });
@@ -734,6 +736,42 @@ const accessReport: ReportDef['build'] = (d, f) => {
   };
 };
 
+const changeReport: ReportDef['build'] = (d, f) => {
+  const x = context(d, f);
+  const list = d.changeLog.filter(
+    (e) => x.inRange(e.at) && (!f.q || [e.byName, e.patientName, e.patientId, e.kind, e.recordId, e.label, e.comment, CHANGE_LABEL[e.action]].some((t) => t?.toLowerCase().includes(f.q!))),
+  );
+  const n = (es: ChangeEntry[], a: ChangeEntry['action']) => es.filter((e) => e.action === a).length;
+  return {
+    stats: [
+      { label: 'Added', value: n(list, 'create') },
+      { label: 'Edited', value: n(list, 'update') },
+      { label: 'Deleted', value: n(list, 'delete') },
+      { label: 'Restored', value: n(list, 'restore') },
+    ],
+    tables: [
+      {
+        name: 'Changes',
+        cols: [c('When', 'datetime'), c('User'), c('Action'), c('Record'), c('Record ID'), c('Comment'), c('What changed'), c('Patient'), c('Patient ID', 'text', true), c('Details')],
+        rows: list.map((e) => [
+          e.at, e.byName, CHANGE_LABEL[e.action], e.kind, e.recordId, e.comment,
+          e.changes?.map((g) => `${g.field}: ${g.from ?? 'empty'} → ${g.to ?? 'empty'}`).join('\n'), e.patientName, e.patientId, e.label,
+        ]),
+      },
+      {
+        name: 'Field by field',
+        cols: [c('When', 'datetime'), c('User'), c('Record'), c('Record ID'), c('Field'), c('Before'), c('After'), c('Comment')],
+        rows: list.flatMap((e) => (e.changes ?? []).map((g): Cell[] => [e.at, e.byName, e.kind, e.recordId, g.field, g.from, g.to, e.comment])),
+      },
+      {
+        name: 'By user',
+        cols: [c('User'), c('Added', 'number'), c('Edited', 'number'), c('Deleted', 'number'), c('Restored', 'number'), c('Last change', 'datetime')],
+        rows: [...groupBy(list, (e) => e.by)].map(([, es]): Cell[] => [es[0].byName, n(es, 'create'), n(es, 'update'), n(es, 'delete'), n(es, 'restore'), es[0].at]),
+      },
+    ],
+  };
+};
+
 const PATIENT_LEVEL = 'Payments are recorded per patient, not per department, so this report covers all departments.';
 
 export const ADMIN_REPORTS: ReportDef[] = [
@@ -768,6 +806,9 @@ export const ADMIN_REPORTS: ReportDef[] = [
     note: 'Includes campaigns running at any point in the period. Patients and billing are to date.' },
   { id: 'messages', title: 'Message report', text: 'SMS and WhatsApp delivery', icon: 'chatbubbles', group: 'Operations', period: 'range', byDept: false, build: messageReport },
 
+  { id: 'change-log', title: 'Change log', text: 'Who added, edited or deleted what, and why', icon: 'git-compare', group: 'Security', period: 'range', byDept: false, build: changeReport,
+    search: 'Search user, patient, record or comment',
+    note: 'Newest first. Edits and deletions carry the comment given at the time. Routine steps, such as check-in or approval, are logged without one. The latest 3,000 entries are kept.' },
   { id: 'access-log', title: 'Access log', text: 'Who opened, printed or downloaded which record', icon: 'eye', group: 'Security', period: 'range', byDept: false, build: accessReport,
     search: 'Search user, patient name or ID, or record',
     note: 'Newest first. Repeat views within a minute count once, and the latest 5,000 entries are kept. “Blocked” means an intern tried to open a patient who is not theirs. “Printed” means the print window was opened.' },

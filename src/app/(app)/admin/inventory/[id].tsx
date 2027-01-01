@@ -5,7 +5,8 @@ import { View } from 'react-native';
 
 import { CustomDetails, CustomFields, CustomLine } from '@/components/customFields';
 import { ItemForm } from '@/components/inventory';
-import { Sheet } from '@/components/pickers';
+import { askReason, Sheet } from '@/components/pickers';
+import { RecordActions, RecordChanges } from '@/components/records';
 import { Badge, Button, Card, ChipSelect, Columns, Empty, Field, FieldRow, Input, Row, Screen, Section, T } from '@/components/ui';
 import { deptById, userById } from '@/data/master';
 import type { CustomValues, DepartmentId, StockMove } from '@/data/types';
@@ -30,6 +31,8 @@ export default function ItemDetail() {
   const [custom, setCustom] = useState<CustomValues>({});
   const departments = useDepartmentOptions(dept);
   const [editing, setEditing] = useState(false);
+  const [move, setMove] = useState<{ m: StockMove; qty: string; note: string; dept?: DepartmentId } | null>(null);
+  const updateRecord = useStore((s) => s.updateRecord);
   const canEdit = me.role === 'admin';
 
   if (!item) return <Empty title="Item not found" />;
@@ -48,6 +51,20 @@ export default function ItemDetail() {
     setCustom({});
   };
 
+  const saveMove = async () => {
+    if (!move) return;
+    const q = Number(move.qty.replace(/[^\d-]/g, '')) || 0;
+    const value = move.m.type === 'adjust' ? q : Math.abs(q);
+    if (!value) return showToast('Enter a quantity');
+    const sign = move.m.type === 'out' ? -1 : 1;
+    if (item.stock + sign * (value - move.m.qty) < 0) return showToast('Stock would go below zero');
+    const comment = await askReason({ title: 'Save changes to this movement?', text: 'The stock count is corrected to match.' });
+    if (!comment) return;
+    updateRecord('stockMoves', move.m.id, { qty: value, note: move.note.trim() || undefined, departmentId: move.dept }, comment);
+    showToast('Movement updated');
+    setMove(null);
+  };
+
   return (
     <Screen maxWidth={1000}>
       <Stack.Screen options={{ title: item.name }} />
@@ -56,6 +73,7 @@ export default function ItemDetail() {
           <Row style={{ justifyContent: 'space-between' }} wrap>
             <T variant="h2">{item.name}</T>
             {canEdit && <Button small variant="secondary" icon="create" title="Edit" onPress={() => setEditing(true)} />}
+            <RecordActions k="inventory" id={item.id} name={item.name} back="/admin/inventory" />
           </Row>
           <Row gap={6} wrap>
             <Badge text={item.category} />
@@ -127,12 +145,25 @@ export default function ItemDetail() {
             </View>
             <T style={{ fontWeight: '700' }}>
               {m.type === 'in' ? '+' : m.type === 'out' ? '−' : m.qty > 0 ? '+' : ''}
-              {m.type === 'out' ? m.qty : m.qty}
+              {m.qty}
             </T>
+            <RecordActions k="stockMoves" id={m.id} name={`movement ${m.id}`} onEdit={() => setMove({ m, qty: String(m.qty), note: m.note ?? '', dept: m.departmentId })} />
           </Row>
         ))}
       </Section>
 
+      <RecordChanges k="inventory" id={item.id} />
+
+      <Sheet open={!!move} onClose={() => setMove(null)} title="Edit stock movement">
+        {move && (
+          <>
+            <Input label={move.m.type === 'adjust' ? 'Change (use − for loss/damage)' : `Quantity (${item.unit})`} required value={move.qty} onChangeText={(t) => setMove({ ...move, qty: t })} keyboardType="numbers-and-punctuation" />
+            {move.m.type === 'out' && <ChipSelect label="Department" value={move.dept} onChange={(d: DepartmentId) => setMove({ ...move, dept: d })} options={departments} />}
+            <Input label="Note" value={move.note} onChangeText={(t) => setMove({ ...move, note: t })} />
+            <Button title="Save movement" icon="checkmark" onPress={saveMove} />
+          </>
+        )}
+      </Sheet>
       <Sheet open={editing} onClose={() => setEditing(false)} title="Edit item">
         <ItemForm value={item} onDone={() => setEditing(false)} />
       </Sheet>

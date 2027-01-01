@@ -4,6 +4,7 @@ import { View } from 'react-native';
 import type { Message, MessageKind, MessageStatus } from '@/data/types';
 import { fmtDateTime } from '@/lib/format';
 import { useStore } from '@/store';
+import { RecordActions } from './records';
 import { Badge, Button, Card, Row, T, type IconName } from './ui';
 
 export const KIND_LABEL: Record<MessageKind, string> = {
@@ -43,7 +44,10 @@ export function MessageRow({ m, showPatient = true }: { m: Message; showPatient?
         <T variant="small">
           {m.to} · {fmtDateTime(m.createdAt)}
         </T>
-        {m.status === 'failed' && <Button small variant="ghost" icon="refresh" title="Retry" onPress={() => retry(m.id)} />}
+        <Row gap={8}>
+          {m.status === 'failed' && <Button small variant="ghost" icon="refresh" title="Retry" onPress={() => retry(m.id)} />}
+          <RecordActions k="messages" id={m.id} name={`message to ${patient?.name ?? m.to}`} />
+        </Row>
       </Row>
       <View />
     </Card>

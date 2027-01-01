@@ -22,6 +22,7 @@ const MANAGE: Tile[] = [
   { title: 'Campaigns', text: 'Camps, screenings, recalls', icon: 'megaphone', href: '/admin/campaigns' },
   { title: 'Messages', text: 'Reminders, history and templates', icon: 'chatbubbles', href: '/sms' },
   { title: 'Prescription templates', text: 'Saved prescriptions per department', icon: 'medkit', href: '/rx-templates' },
+  { title: 'Deleted records', text: 'Restore deleted records or erase them', icon: 'trash', href: '/admin/trash' },
 ];
 const GROUPS: ReportDef['group'][] = ['Main reports', 'Money', 'Clinical', 'Operations', 'Security'];
 

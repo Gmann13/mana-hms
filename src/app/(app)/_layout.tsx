@@ -2,6 +2,7 @@ import { Redirect, Stack } from 'expo-router';
 import { View } from 'react-native';
 
 import { BottomNav, SideNav } from '@/components/nav';
+import { ReasonHost } from '@/components/pickers';
 import { C, useLayout } from '@/lib/theme';
 import { useHydrated, useMe } from '@/store';
 
@@ -56,6 +57,7 @@ export default function AppLayout() {
           <Stack.Screen name="admin/settings" options={{ title: 'Admin Settings' }} />
           <Stack.Screen name="admin/reports/[id]" options={{ title: 'Report' }} />
           <Stack.Screen name="admin/masters/[id]" options={{ title: 'Masters' }} />
+          <Stack.Screen name="admin/trash" options={{ title: 'Deleted Records' }} />
           <Stack.Screen name="admin/users" options={{ title: 'Accounts' }} />
           <Stack.Screen name="admin/inventory/index" options={{ title: 'Inventory' }} />
           <Stack.Screen name="admin/inventory/[id]" options={{ title: 'Item' }} />
@@ -65,6 +67,7 @@ export default function AppLayout() {
         </Stack>
       </View>
       {!useSidebar && <BottomNav />}
+      <ReasonHost />
     </View>
   );
 }

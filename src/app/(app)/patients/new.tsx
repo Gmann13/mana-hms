@@ -1,38 +1,67 @@
 import { CustomSection } from '@/components/customFields';
 import { goBack } from '@/components/nav';
 import { Ionicons } from '@expo/vector-icons';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, View } from 'react-native';
 
-import { Button, ChipSelect, Columns, FieldRow, FooterBar, Input, Row, Screen, Section, T } from '@/components/ui';
-import type { CustomValues, DepartmentId, Gender } from '@/data/types';
-import { ageFromDob, makePatientId, parseDMY } from '@/lib/format';
+import { askReason } from '@/components/pickers';
+import { Button, ChipSelect, Columns, Empty, FieldRow, FooterBar, Input, Row, Screen, Section, T } from '@/components/ui';
+import type { CustomValues, DepartmentId, Gender, Patient } from '@/data/types';
+import { ageFromDob, makePatientId, parseDMY, toDate } from '@/lib/format';
 import { cleanCustom, useDefaultOption, useDepartmentOptions, useFormSetup, useOptions } from '@/lib/masters';
 import { C } from '@/lib/theme';
-import { useStore } from '@/store';
+import { useMe, useStore } from '@/store';
 
+const pad = (n: number) => String(n).padStart(2, '0');
+/** A saved patient as form values. */
+function editable(p: Patient) {
+  const d = p.dob ? toDate(p.dob) : undefined;
+  return {
+    name: p.name,
+    mobile: p.mobile,
+    email: p.email ?? '',
+    dob: d ? `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}` : '',
+    age: String(p.age),
+    gender: p.gender,
+    bloodGroup: p.bloodGroup,
+    address: p.address ?? '',
+    departmentId: p.departmentId,
+    medicalConditions: p.medicalConditions,
+    allergies: p.allergies ?? '',
+    currentMedications: p.currentMedications ?? '',
+    preferredLanguage: p.preferredLanguage ?? '',
+    contactPreference: p.contactPreference ?? '',
+    consentGiven: p.consentGiven,
+    source: p.source,
+  };
+}
+
+/** Register a patient, or with ?id=… correct their details (admins only). */
 export default function NewPatient() {
-  const params = useLocalSearchParams<{ returnTo?: string; date?: string }>();
+  const params = useLocalSearchParams<{ returnTo?: string; date?: string; id?: string }>();
+  const me = useMe()!;
+  const updateRecord = useStore((s) => s.updateRecord);
   const addPatient = useStore((s) => s.addPatient);
   const showToast = useStore((s) => s.showToast);
   const patients = useStore((s) => s.patients);
+  const existing = patients.find((p) => p.id === params.id);
   const existingIds = patients.map((p) => p.id);
   const campaigns = useStore((s) => s.campaigns);
-  const liveCampaigns = campaigns.filter((c) => c.status === 'active' || c.status === 'scheduled');
+  const liveCampaigns = campaigns.filter((c) => c.status === 'active' || c.status === 'scheduled' || c.id === existing?.source);
 
   const setup = useFormSetup('patient');
-  const genders = useOptions('gender');
-  const bloodGroups = useOptions('bloodGroup');
-  const conditions = useOptions('medicalConditions');
-  const sources = useOptions('source');
-  const languages = useOptions('language');
-  const contacts = useOptions('contactPreference');
-  const departments = useDepartmentOptions();
+  const genders = useOptions('gender', existing?.gender);
+  const bloodGroups = useOptions('bloodGroup', existing?.bloodGroup);
+  const conditions = useOptions('medicalConditions', existing?.medicalConditions);
+  const sources = useOptions('source', campaigns.some((c) => c.id === existing?.source) ? undefined : existing?.source);
+  const languages = useOptions('language', existing?.preferredLanguage);
+  const contacts = useOptions('contactPreference', existing?.contactPreference);
+  const departments = useDepartmentOptions(existing?.departmentId);
   const firstLanguage = useDefaultOption('language', 'English');
   const firstContact = useDefaultOption('contactPreference', 'SMS');
   const firstSource = useDefaultOption('source', 'walk-in');
-  const [custom, setCustom] = useState<CustomValues>({});
+  const [custom, setCustom] = useState<CustomValues>(existing?.custom ?? {});
 
   const [f, setF] = useState({
     name: '',
@@ -50,7 +79,8 @@ export default function NewPatient() {
     preferredLanguage: firstLanguage,
     contactPreference: firstContact,
     consentGiven: false,
-    source: firstSource,
+    source: firstSource as string | undefined,
+    ...(existing && editable(existing)),
   });
   const [errors, setErrors] = useState<string[]>([]);
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((x) => ({ ...x, [k]: v }));
@@ -58,19 +88,22 @@ export default function NewPatient() {
   const dobIso = parseDMY(f.dob);
   const age = dobIso ? ageFromDob(dobIso) : Number(f.age);
 
-  const save = () => {
+  if (params.id && me.role !== 'admin') return <Empty icon="lock-closed-outline" title="Admins only" text="Ask an admin to correct a patient’s details." />;
+  if (params.id && !existing) return <Empty title="Patient not found" />;
+
+  const save = async () => {
     const e: string[] = [];
     if (!f.name.trim()) e.push('Name is required');
     if (!/^\d{10}$/.test(f.mobile)) e.push('Mobile must be 10 digits');
     if (f.dob && !dobIso) e.push('Date of birth must be DD/MM/YYYY');
     if (!dobIso && !(age > 0 && age < 120)) e.push('Enter date of birth or age');
     if (!f.gender) e.push('Select gender');
-    if (!f.consentGiven) e.push('Patient consent is required');
+    if (!existing && !f.consentGiven) e.push('Patient consent is required');
     e.push(...setup.check(f, custom));
     setErrors(e);
     if (e.length) return;
 
-    const p = addPatient({
+    const values = {
       name: f.name.trim(),
       mobile: f.mobile,
       email: f.email.trim() || undefined,
@@ -83,13 +116,20 @@ export default function NewPatient() {
       medicalConditions: f.medicalConditions,
       allergies: f.allergies.trim() || undefined,
       currentMedications: f.currentMedications.trim() || undefined,
-      preferredLanguage: setup.on('preferredLanguage') ? f.preferredLanguage : undefined,
-      contactPreference: setup.on('contactPreference') ? f.contactPreference : undefined,
-      consentGiven: true,
-      consentAt: new Date().toISOString(),
-      source: setup.on('source') ? f.source : undefined,
+      preferredLanguage: existing || setup.on('preferredLanguage') ? f.preferredLanguage : undefined,
+      contactPreference: existing || setup.on('contactPreference') ? f.contactPreference : undefined,
+      source: existing || setup.on('source') ? f.source : undefined,
       custom: cleanCustom(custom),
-    });
+    };
+    if (existing) {
+      const comment = await askReason({ title: `Save changes to ${existing.name}?` });
+      if (!comment) return;
+      updateRecord('patients', existing.id, values, comment);
+      showToast('Patient details updated');
+      router.replace(`/patients/${existing.id}`);
+      return;
+    }
+    const p = addPatient({ ...values, consentGiven: true, consentAt: new Date().toISOString() });
     showToast(`Registered ${p.name} · ID ${p.id}`);
     if (params.returnTo === 'appointment') {
       router.replace({ pathname: '/appointments/new', params: { patientId: p.id, ...(params.date ? { date: params.date } : {}) } });
@@ -103,13 +143,14 @@ export default function NewPatient() {
       maxWidth={1000}
       footer={
         <FooterBar>
-          <Button title="Cancel" variant="secondary" onPress={() => goBack('/patients')} />
-          <Button title="Register patient" icon="checkmark" onPress={save} />
+          <Button title="Cancel" variant="secondary" onPress={() => goBack(existing ? `/patients/${existing.id}` : '/patients')} />
+          <Button title={existing ? 'Save changes' : 'Register patient'} icon="checkmark" onPress={save} />
         </FooterBar>
       }>
+      <Stack.Screen options={{ title: existing ? 'Edit Patient' : 'Register Patient' }} />
       <Row style={{ justifyContent: 'space-between' }} wrap>
-        <T variant="muted">Patient ID will be generated as</T>
-        <T style={{ fontWeight: '700', fontVariant: ['tabular-nums'] }}>{makePatientId(new Date(), existingIds)}</T>
+        <T variant="muted">{existing ? 'Patient ID (can’t be changed)' : 'Patient ID will be generated as'}</T>
+        <T style={{ fontWeight: '700', fontVariant: ['tabular-nums'] }}>{existing?.id ?? makePatientId(new Date(), existingIds)}</T>
       </Row>
 
       {errors.length > 0 && (
@@ -210,7 +251,7 @@ export default function NewPatient() {
 
           <CustomSection form="patient" value={custom} onChange={setCustom} />
 
-          <Pressable
+          {!existing && <Pressable
             onPress={() => set('consentGiven', !f.consentGiven)}
             style={{
               flexDirection: 'row',
@@ -230,7 +271,7 @@ export default function NewPatient() {
                 Patient agrees to examination and treatment by students under faculty supervision, and to records being used for teaching.
               </T>
             </View>
-          </Pressable>
+          </Pressable>}
         </View>
       </Columns>
     </Screen>

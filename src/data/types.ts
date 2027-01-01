@@ -101,7 +101,7 @@ export interface ProcedureLine {
 }
 
 export interface VisitEvent {
-  action: 'created' | 'verified' | 'approved' | 'returned' | 'resubmitted';
+  action: 'created' | 'verified' | 'approved' | 'returned' | 'resubmitted' | 'edited';
   by: string; // user id
   at: string; // ISO datetime
   comment?: string;
@@ -343,6 +343,47 @@ export interface AccessEntry {
   patientId?: string;
   patientName?: string;
   detail?: string;
+}
+
+/** Collections of records in the store. */
+export type RecordKey =
+  | 'patients' | 'visits' | 'appointments' | 'payments' | 'plans' | 'attachments' | 'consents' | 'messages' | 'procedures' | 'rxTemplates'
+  | 'inventory' | 'stockMoves' | 'campaigns' | 'users' | 'departments' | 'smsTemplates';
+
+export interface FieldChange {
+  field: string;
+  from?: string;
+  to?: string;
+}
+
+/** One line of the change log. Names and values are copied in as text. */
+export interface ChangeEntry {
+  id: string;
+  at: string;
+  by: string;
+  byName: string;
+  action: 'create' | 'update' | 'delete' | 'restore' | 'erase';
+  key: RecordKey | 'masters' | 'system';
+  kind: string;
+  recordId: string;
+  label: string;
+  patientId?: string;
+  patientName?: string;
+  comment?: string;
+  changes?: FieldChange[];
+}
+
+/** Something an admin deleted, kept with everything that went with it until restored or erased. */
+export interface TrashEntry {
+  id: string;
+  at: string;
+  by: string;
+  byName: string;
+  key: RecordKey;
+  recordId: string;
+  label: string;
+  comment: string;
+  records: Partial<Record<RecordKey, any[]>>;
 }
 
 export interface SmsTemplate {

@@ -1,11 +1,10 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
 import { Image } from 'react-native';
 
 import { NotYourPatient } from '@/components/access';
 import { CustomDetails } from '@/components/customFields';
-import { goBack } from '@/components/nav';
+import { confirmDelete, RecordChanges } from '@/components/records';
 import { Badge, Button, Card, Empty, Row, Screen, T } from '@/components/ui';
 import { userById } from '@/data/master';
 import { canSeePatient } from '@/lib/access';
@@ -20,11 +19,9 @@ export default function ViewFile() {
   const me = useMe()!;
   const file = useStore((s) => s.attachments.find((a) => a.id === id));
   const patient = useStore((s) => s.patients.find((p) => p.id === file?.patientId));
-  const removeAttachment = useStore((s) => s.removeAttachment);
   const showToast = useStore((s) => s.showToast);
   const logAccess = useStore((s) => s.logAccess);
   const { width } = useLayout();
-  const [confirm, setConfirm] = useState(false);
 
   const entry = file && patient && ({ kind: 'Attachment', recordId: file.id, patientId: patient.id, patientName: patient.name, detail: `${file.type}: ${file.name}` } as const);
   useLogView(entry, !!patient && canSeePatient(me, patient));
@@ -68,22 +65,19 @@ export default function ViewFile() {
       <CustomDetails form="attachment" value={file.custom} />
       <Row gap={10} wrap style={{ justifyContent: 'flex-end' }}>
         <Button variant="secondary" icon="folder-open" title="Patient file" onPress={() => router.push(`/patients/${patient.id}`)} />
-        {canDelete &&
-          (confirm ? (
-            <Button
-              variant="danger"
-              icon="trash"
-              title="Confirm delete"
-              onPress={() => {
-                removeAttachment(file.id);
-                showToast('Attachment deleted');
-                goBack(`/patients/${patient.id}`);
-              }}
-            />
-          ) : (
-            <Button variant="danger" icon="trash-outline" title="Delete" onPress={() => setConfirm(true)} />
-          ))}
+        {me.role === 'admin' && <Button variant="secondary" icon="create" title="Edit" onPress={() => router.push(`/files/new?id=${file.id}`)} />}
+        {canDelete && (
+          <Button
+            variant="danger"
+            icon="trash-outline"
+            title="Delete"
+            onPress={async () => {
+              if (await confirmDelete('attachments', file.id, file.name)) router.replace(`/patients/${patient.id}`);
+            }}
+          />
+        )}
       </Row>
+      <RecordChanges k="attachments" id={file.id} />
     </Screen>
   );
 }

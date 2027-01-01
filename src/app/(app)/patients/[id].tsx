@@ -9,6 +9,7 @@ import { AppointmentRow } from '@/components/appointments';
 import { VisitCard } from '@/components/domain';
 import { Sheet } from '@/components/pickers';
 import { toothLabel } from '@/components/teeth';
+import { RecordActions, RecordChanges } from '@/components/records';
 import { Avatar, Badge, Button, Card, Chip, Columns, Empty, Field, FieldRow, Row, Screen, Section, T, type IconName } from '@/components/ui';
 import { deptById, userById } from '@/data/master';
 import type { Patient, Visit } from '@/data/types';
@@ -20,7 +21,7 @@ import { dayKey, fmtDate, fmtDateTime, fmtMoney } from '@/lib/format';
 import { C, useLayout } from '@/lib/theme';
 import { useMe, useStore } from '@/store';
 
-type Tab = 'history' | 'appointments' | 'billing' | 'plans' | 'files' | 'consents' | 'vitals' | 'details';
+type Tab = 'history' | 'appointments' | 'billing' | 'plans' | 'files' | 'consents' | 'vitals' | 'details' | 'changes';
 
 export default function PatientFile() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -94,6 +95,11 @@ export default function PatientFile() {
             </T>
           </View>
         </Row>
+        {me.role === 'admin' && (
+          <Row gap={8}>
+            <RecordActions k="patients" id={patient.id} name={patient.name} onEdit={() => router.push(`/patients/new?id=${patient.id}`)} back="/patients" />
+          </Row>
+        )}
         <Row wrap gap={6}>
           <Badge text={`ID ${patient.id}`} fg={C.text} bg="#F1F5F9" icon="finger-print" />
           <Badge text={deptById(patient.departmentId).name} />
@@ -165,6 +171,7 @@ export default function PatientFile() {
     ['consents', `Consents (${data.consents.length})`],
     ['vitals', 'Vitals'],
     ['details', 'Details'],
+    ...(me.role === 'intern' ? [] : ([['changes', 'Changes']] as [Tab, string][])),
   ];
 
   const tabs = (
@@ -255,6 +262,7 @@ export default function PatientFile() {
         </View>
       )}
       {tab === 'vitals' && <VitalsTable visits={data.visits} />}
+      {tab === 'changes' && <RecordChanges k="patients" id={patient.id} />}
       {tab === 'details' && (
         <>
           <Details patient={patient} />

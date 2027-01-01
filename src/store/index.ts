@@ -16,6 +16,7 @@ import type {
   AppointmentStatus,
   Attachment,
   Campaign,
+  ChangeEntry,
   Consent,
   Department,
   InventoryItem,
@@ -25,14 +26,17 @@ import type {
   Payment,
   PlanItemStatus,
   Procedure,
+  RecordKey,
   RxTemplate,
   SmsTemplate,
   StockMove,
+  TrashEntry,
   TreatmentPlan,
   User,
   Visit,
 } from '@/data/types';
 import type { AccessInput } from '@/lib/accessLog';
+import { diffState, RECORD_KEYS, recordId, RECORDS } from '@/lib/changeLog';
 import { makePatientId } from '@/lib/format';
 import { initialStatus } from '@/lib/workflow';
 
@@ -46,6 +50,10 @@ type Seed = ReturnType<typeof buildSeed>;
 interface State extends Seed {
   masters: Masters;
   departments: Department[];
+  /** Newest first. Written automatically, see lib/changeLog.ts. */
+  changeLog: ChangeEntry[];
+  /** Deleted records, newest first. */
+  trash: TrashEntry[];
   userId?: string;
   toast?: { text: string; key: number };
 
@@ -70,7 +78,6 @@ interface State extends Seed {
   saveProcedure: (p: Procedure) => void;
 
   addAttachment: (a: Omit<Attachment, 'id' | 'addedBy' | 'addedAt'>) => Attachment;
-  removeAttachment: (id: string) => void;
 
   addConsent: (c: Omit<Consent, 'id' | 'witnessId' | 'signedAt'>) => Consent;
 
@@ -78,7 +85,6 @@ interface State extends Seed {
   setPlanItemStatus: (planId: string, index: number, status: PlanItemStatus) => void;
 
   saveRxTemplate: (t: Omit<RxTemplate, 'id'> & { id?: string }) => void;
-  deleteRxTemplate: (id: string) => void;
 
   addUser: (u: Omit<User, 'id' | 'createdAt' | 'active'>) => User;
   updateUser: (id: string, patch: Partial<User>) => void;
@@ -99,6 +105,15 @@ interface State extends Seed {
   /** Admin only: add a department (no id) or change one. */
   saveDepartment: (d: Omit<Department, 'id'> & { id?: string }) => void;
 
+  /** Admin only: correct any field of a record. */
+  updateRecord: <K extends RecordKey>(key: K, id: string, patch: Partial<State[K][number]>, comment: string) => void;
+  /** Move a record, and everything that belongs to it, to Deleted records. Returns a message if it can't be deleted. */
+  deleteRecord: (key: RecordKey, id: string, comment: string) => string | undefined;
+  /** Admin only: put a deletion back. Returns a message if it can't be restored. */
+  restoreTrash: (id: string, comment: string) => string | undefined;
+  /** Admin only: remove a deletion for good. */
+  eraseTrash: (id: string, comment: string) => void;
+
   /** Record that the signed-in user opened, printed or downloaded something. */
   logAccess: (e: AccessInput) => void;
 
@@ -110,6 +125,48 @@ const now = () => new Date().toISOString();
 
 /** Keeps the log within browser storage limits; the oldest entries drop off first. */
 const MAX_LOG = 5000;
+const MAX_CHANGES = 3000;
+
+/** The comment given for the change being made right now. */
+let reason: string | undefined;
+/** Run store actions with the user's comment attached to every change they log. */
+export function withReason<X>(comment: string, fn: () => X): X {
+  reason = comment;
+  try {
+    return fn();
+  } finally {
+    reason = undefined;
+  }
+}
+
+/** Stock effect of a movement. */
+const stockDelta = (m: Pick<StockMove, 'type' | 'qty'>) => (m.type === 'out' ? -m.qty : m.qty);
+
+/** What is deleted together with a record. */
+const BELONGS: Partial<Record<RecordKey, { field: string; keys: RecordKey[] }>> = {
+  patients: { field: 'patientId', keys: ['visits', 'appointments', 'payments', 'plans', 'attachments', 'consents', 'messages'] },
+  inventory: { field: 'itemId', keys: ['stockMoves'] },
+};
+type Collections = Record<RecordKey, any[]>;
+
+/** A record with everything that belongs to it. */
+export function withDependents(s: State, key: RecordKey, id: string): Partial<Collections> {
+  const all = s as unknown as Collections;
+  const own = all[key].filter((r) => recordId(key, r) === id);
+  const dep = BELONGS[key];
+  const rest = dep ? dep.keys.map((k) => [k, all[k].filter((r) => r[dep.field] === id)] as const).filter(([, list]) => list.length) : [];
+  return { [key]: own, ...Object.fromEntries(rest) };
+}
+
+/** Deleted records of one kind, for names that old records still refer to. */
+export const trashed = (trash: TrashEntry[], key: RecordKey): any[] => trash.flatMap((t) => t.records[key] ?? []);
+
+/** Why a department can't be deleted, if it is in use. */
+const departmentInUse = (s: State, id: string) =>
+  [s.patients, s.visits, s.appointments, s.procedures, s.rxTemplates, s.campaigns, s.stockMoves].some((list) => (list as { departmentId?: string }[]).some((r) => r.departmentId === id)) ||
+  s.visits.some((v) => v.referredTo.includes(id)) ||
+  s.plans.some((p) => p.items.some((i) => i.departmentId === id)) ||
+  s.inventory.some((i) => i.location === id);
 
 /** Interns and admins work across every department. */
 const withAllDepartments = (users: User[], departments: Department[]) =>
@@ -121,14 +178,39 @@ const nextId = (prefix: string, ids: string[], width = 5) =>
 
 export const useStore = create<State>()(
   persist(
-    (set, get) => {
+    (rawSet, get) => {
+      /** Like zustand's set(), and logs every record that changed. */
+      const set = (next: Partial<State> | ((s: State) => Partial<State>), entry?: Partial<ChangeEntry>) => {
+        const before = get();
+        const patch = typeof next === 'function' ? next(before) : next;
+        const u = before.users.find((x) => x.id === before.userId);
+        const drafts = u ? diffState(before, { ...before, ...patch }) : [];
+        if (!u || !drafts.length) return rawSet(patch);
+        const at = now();
+        let id = Number(before.changeLog[0]?.id.slice(1)) || 0;
+        const entries: ChangeEntry[] = drafts.map((d) => ({ ...d, ...entry, comment: reason, id: 'E' + String(++id).padStart(6, '0'), at, by: u.id, byName: u.name }));
+        rawSet({ ...patch, changeLog: [...entries.reverse(), ...before.changeLog].slice(0, MAX_CHANGES) });
+      };
+      /** A log entry for something that is not a change to a live record. */
+      const note = (e: Pick<ChangeEntry, 'action' | 'key' | 'kind' | 'recordId' | 'label' | 'comment'>) => {
+        const u = me();
+        const log = get().changeLog;
+        rawSet({ changeLog: [{ ...e, id: nextId('E', log.slice(0, 1).map((x) => x.id), 6), at: now(), by: u.id, byName: u.name }, ...log].slice(0, MAX_CHANGES) });
+      };
+      /** Ids in use, deleted ones included: an id must never point to two different records. */
+      const ids = (key: RecordKey): string[] => [
+        ...(get() as unknown as Collections)[key].map((r) => recordId(key, r)),
+        ...trashed(get().trash, key).map((r) => recordId(key, r)),
+        ...get().changeLog.filter((e) => e.key === key && e.action === 'delete').map((e) => e.recordId),
+      ];
       const userById = (id?: string) => get().users.find((u) => u.id === id);
       const me = () => userById(get().userId)!;
-      const deliver = (ids: string[]) =>
+      const deliver = (sentIds: string[]) =>
         setTimeout(() => {
-          set((s) => ({
+          // Delivery reports come from the gateway, not from a user, so they are not logged.
+          rawSet((s) => ({
             messages: s.messages.map((m) =>
-              ids.includes(m.id) && m.status === 'sent' ? { ...m, status: /0$/.test(m.to) ? 'failed' : 'delivered' } : m,
+              sentIds.includes(m.id) && m.status === 'sent' ? { ...m, status: /0$/.test(m.to) ? 'failed' : 'delivered' } : m,
             ),
           }));
         }, 1800);
@@ -145,16 +227,18 @@ export const useStore = create<State>()(
         ...buildSeed(),
         masters: defaultMasters(),
         departments: DEPARTMENTS,
+        changeLog: [],
+        trash: [],
 
-        login: (userId) => set({ userId }),
-        logout: () => set({ userId: undefined }),
+        login: (userId) => rawSet({ userId }),
+        logout: () => rawSet({ userId: undefined }),
 
         addPatient: (p) => {
           const date = new Date();
           const u = me();
           const patient: Patient = {
             ...p,
-            id: makePatientId(date, get().patients.map((x) => x.id)),
+            id: makePatientId(date, ids('patients')),
             registeredAt: date.toISOString(),
             registeredBy: u.id,
             assignedTo: u.role === 'intern' ? [u.id] : [],
@@ -173,7 +257,7 @@ export const useStore = create<State>()(
           const author = me();
           const visit: Visit = {
             ...draft,
-            id: nextId('V', get().visits.map((v) => v.id)),
+            id: nextId('V', ids('visits')),
             doctorId: author.id,
             status: initialStatus(author),
             history: [{ action: 'created', by: author.id, at: now() }],
@@ -203,12 +287,18 @@ export const useStore = create<State>()(
 
         updateVisit: (id, draft) => {
           const author = me();
+          const comment = reason;
+          // An admin's correction keeps the author, status and sign-offs as they are.
+          if (author.role === 'admin') {
+            patchVisit(id, (v) => ({ ...v, ...draft, history: [...v.history, { action: 'edited', by: author.id, at: now(), comment }] }));
+            return;
+          }
           patchVisit(id, (v) => ({
             ...v,
             ...draft,
             status: initialStatus(author),
             ...(author.role === 'pg' ? { verifiedBy: author.id, verifiedAt: now() } : {}),
-            history: [...v.history, { action: 'resubmitted', by: author.id, at: now() }],
+            history: [...v.history, { action: 'resubmitted', by: author.id, at: now(), comment }],
           }));
         },
 
@@ -248,7 +338,7 @@ export const useStore = create<State>()(
         addAppointment: (a) => {
           const appt: Appointment = {
             ...a,
-            id: nextId('A', get().appointments.map((x) => x.id)),
+            id: nextId('A', ids('appointments')),
             status: 'scheduled',
             createdBy: me().id,
             createdAt: now(),
@@ -266,8 +356,7 @@ export const useStore = create<State>()(
           set((s) => ({ appointments: s.appointments.map((a) => (a.id === id ? { ...a, date, time, status: 'scheduled' } : a)) })),
 
         addPayment: (p) => {
-          const ids = get().payments.map((x) => x.id);
-          const id = nextId('P', ids);
+          const id = nextId('P', ids('payments'));
           const payment: Payment = { ...p, id, receiptNo: 'R' + id.slice(1), at: now(), receivedBy: me().id };
           set((s) => ({ payments: [...s.payments, payment] }));
           return payment;
@@ -281,14 +370,13 @@ export const useStore = create<State>()(
           })),
 
         addAttachment: (a) => {
-          const att: Attachment = { ...a, id: nextId('F', get().attachments.map((x) => x.id)), addedBy: me().id, addedAt: now() };
+          const att: Attachment = { ...a, id: nextId('F', ids('attachments')), addedBy: me().id, addedAt: now() };
           set((s) => ({ attachments: [att, ...s.attachments] }));
           return att;
         },
-        removeAttachment: (id) => set((s) => ({ attachments: s.attachments.filter((a) => a.id !== id) })),
 
         addConsent: (c) => {
-          const consent: Consent = { ...c, id: nextId('C', get().consents.map((x) => x.id)), witnessId: me().id, signedAt: now() };
+          const consent: Consent = { ...c, id: nextId('C', ids('consents')), witnessId: me().id, signedAt: now() };
           set((s) => ({ consents: [consent, ...s.consents] }));
           return consent;
         },
@@ -297,7 +385,7 @@ export const useStore = create<State>()(
           const existing = p.id ? get().plans.find((x) => x.id === p.id) : undefined;
           const plan: TreatmentPlan = existing
             ? { ...existing, ...p, id: existing.id }
-            : { ...p, id: nextId('T', get().plans.map((x) => x.id), 4), createdBy: me().id, createdAt: now() };
+            : { ...p, id: nextId('T', ids('plans'), 4), createdBy: me().id, createdAt: now() };
           set((s) => ({ plans: existing ? s.plans.map((x) => (x.id === plan.id ? plan : x)) : [plan, ...s.plans] }));
           return plan;
         },
@@ -312,7 +400,6 @@ export const useStore = create<State>()(
               ? { rxTemplates: s.rxTemplates.map((x) => (x.id === t.id ? ({ ...t, id: t.id } as RxTemplate) : x)) }
               : { rxTemplates: [...s.rxTemplates, { ...t, id: 'rx-' + Date.now() }] },
           ),
-        deleteRxTemplate: (id) => set((s) => ({ rxTemplates: s.rxTemplates.filter((x) => x.id !== id) })),
 
         addUser: (u) => {
           const user: User = { ...u, id: 'u-' + Date.now().toString(36), active: true, createdAt: now() };
@@ -339,13 +426,13 @@ export const useStore = create<State>()(
 
         saveItem: (item) => {
           const existing = item.id ? get().inventory.find((x) => x.id === item.id) : undefined;
-          const saved: InventoryItem = existing ? { ...existing, ...item, id: existing.id } : { ...item, id: nextId('I', get().inventory.map((x) => x.id), 4) };
+          const saved: InventoryItem = existing ? { ...existing, ...item, id: existing.id } : { ...item, id: nextId('I', ids('inventory'), 4) };
           set((s) => ({ inventory: existing ? s.inventory.map((x) => (x.id === saved.id ? saved : x)) : [...s.inventory, saved] }));
           return saved;
         },
         moveStock: (m) => {
-          const move: StockMove = { ...m, id: nextId('M', get().stockMoves.map((x) => x.id)), by: me().id, at: now() };
-          const delta = m.type === 'in' ? m.qty : m.type === 'out' ? -m.qty : m.qty;
+          const move: StockMove = { ...m, id: nextId('M', ids('stockMoves')), by: me().id, at: now() };
+          const delta = stockDelta(m);
           set((s) => ({
             stockMoves: [move, ...s.stockMoves],
             inventory: s.inventory.map((x) => (x.id === m.itemId ? { ...x, stock: Math.max(0, x.stock + delta) } : x)),
@@ -360,11 +447,11 @@ export const useStore = create<State>()(
         },
 
         sendMessages: (drafts) => {
-          let ids = get().messages.map((m) => m.id);
+          let used = ids('messages');
           const by = me().id;
           const created: Message[] = drafts.map((d) => {
-            const id = nextId('S', ids);
-            ids = [...ids, id];
+            const id = nextId('S', used);
+            used = [...used, id];
             return { ...d, id, status: 'sent', createdAt: now(), by };
           });
           set((s) => ({ messages: [...created, ...s.messages] }));
@@ -391,6 +478,83 @@ export const useStore = create<State>()(
           );
         },
 
+        updateRecord: (key, id, patch, comment) => {
+          if (me()?.role !== 'admin') return;
+          const list = (get() as unknown as Collections)[key];
+          const was = list.find((r) => recordId(key, r) === id);
+          if (!was) return;
+          withReason(comment, () =>
+            set((s) => {
+              const next: Partial<State> = { [key]: list.map((r) => (r === was ? { ...was, ...patch } : r)) };
+              // Correcting a stock movement corrects the stock too.
+              if (key === 'stockMoves') {
+                const by = stockDelta({ ...was, ...patch }) - stockDelta(was);
+                next.inventory = s.inventory.map((i) => (by && i.id === was.itemId ? { ...i, stock: i.stock + by } : i));
+              }
+              return next;
+            }),
+          );
+        },
+        deleteRecord: (key, id, comment) => {
+          const s = get();
+          const u = me();
+          const record = (s as unknown as Collections)[key].find((r) => recordId(key, r) === id);
+          if (!u || !record) return 'This record no longer exists';
+          const allowed = u.role === 'admin' || (key === 'rxTemplates' && u.role !== 'intern') || (key === 'attachments' && (u.role !== 'intern' || record.addedBy === u.id));
+          if (!allowed) return 'Only an admin can delete this';
+          if (key === 'users' && id === u.id) return 'You can’t delete your own account';
+          if (key === 'departments' && (id === 'opd' || departmentInUse(s, id))) return 'This department is used by existing records. Hide it instead.';
+          const records = withDependents(s, key, id);
+          const next: Partial<Collections> = {};
+          for (const k of RECORD_KEYS) if (records[k]) next[k] = (s as unknown as Collections)[k].filter((r) => !records[k]!.includes(r));
+          if (key === 'stockMoves') {
+            const item = s.inventory.find((i) => i.id === record.itemId);
+            if (item && item.stock - stockDelta(record) < 0) return 'Stock would go below zero. Correct the later movements first.';
+            next.inventory = s.inventory.map((i) => (i === item ? { ...i, stock: i.stock - stockDelta(record) } : i));
+          }
+          const entry: TrashEntry = {
+            id: 'D' + Date.now().toString(36),
+            at: now(),
+            by: u.id,
+            byName: u.name,
+            key,
+            recordId: id,
+            label: RECORDS[key].label(record),
+            comment,
+            records,
+          };
+          withReason(comment, () => set({ ...(next as Partial<State>), trash: [entry, ...s.trash] }));
+          return undefined;
+        },
+        restoreTrash: (id, comment) => {
+          const s = get();
+          const t = s.trash.find((x) => x.id === id);
+          if (me()?.role !== 'admin' || !t) return 'Only an admin can restore this';
+          const record = t.records[t.key]?.[0];
+          if (t.key !== 'patients' && record?.patientId && !s.patients.some((p) => p.id === record.patientId)) return 'Restore the patient first';
+          if (t.key === 'stockMoves') {
+            const item = s.inventory.find((i) => i.id === record.itemId);
+            if (!item) return 'Restore the inventory item first';
+            if (item.stock + stockDelta(record) < 0) return 'Stock would go below zero';
+          }
+          const all = s as unknown as Collections;
+          for (const k of RECORD_KEYS) if (t.records[k]?.some((r) => all[k].some((x) => recordId(k, x) === recordId(k, r)))) return 'A record with the same ID already exists';
+          const next: Partial<Collections> = {};
+          for (const k of RECORD_KEYS) if (t.records[k]) next[k] = [...t.records[k]!, ...all[k]];
+          const live = { ...next, trash: s.trash.filter((x) => x !== t) } as Partial<State>;
+          withReason(comment, () => {
+            set(live, { action: 'restore' });
+            if (t.key === 'stockMoves') set((x) => ({ inventory: x.inventory.map((i) => (i.id === record.itemId ? { ...i, stock: i.stock + stockDelta(record) } : i)) }));
+          });
+          return undefined;
+        },
+        eraseTrash: (id, comment) => {
+          const t = get().trash.find((x) => x.id === id);
+          if (me()?.role !== 'admin' || !t || t.key === 'users') return;
+          rawSet((s) => ({ trash: s.trash.filter((x) => x !== t) }));
+          note({ action: 'erase', key: t.key, kind: RECORDS[t.key].kind, recordId: t.recordId, label: t.label, comment });
+        },
+
         logAccess: (e) => {
           const u = userById(get().userId);
           if (!u) return;
@@ -401,17 +565,19 @@ export const useStore = create<State>()(
           const repeat = (x: AccessEntry) => x.at > since && x.by === u.id && x.action === e.action && x.kind === e.kind && x.recordId === e.recordId;
           if ((e.action === 'view' || e.action === 'blocked') && log.some(repeat)) return;
           const entry: AccessEntry = { ...e, id: nextId('L', log.slice(0, 1).map((x) => x.id)), at, by: u.id, byName: u.name };
-          set({ accessLog: [entry, ...log].slice(0, MAX_LOG) });
+          rawSet({ accessLog: [entry, ...log].slice(0, MAX_LOG) });
         },
 
-        // Any user can reset the demo, so the access log and the admin's masters survive it.
-        resetDemo: () =>
-          set((s) => {
+        // Any user can reset the demo, so both logs and the admin's masters survive it.
+        resetDemo: () => {
+          rawSet((s) => {
             const seed = buildSeed();
-            return { ...seed, users: withAllDepartments(seed.users, s.departments), accessLog: s.accessLog };
-          }),
+            return { ...seed, users: withAllDepartments(seed.users, s.departments), accessLog: s.accessLog, trash: [] };
+          });
+          if (me()) note({ action: 'update', key: 'system', kind: 'App', recordId: 'demo', label: 'Demo data reset', comment: undefined });
+        },
 
-        showToast: (text) => set({ toast: { text, key: Date.now() } }),
+        showToast: (text) => rawSet({ toast: { text, key: Date.now() } }),
       };
     },
     {
@@ -432,6 +598,7 @@ export const useStore = create<State>()(
           accessLog: old?.accessLog ?? [],
           masters: old?.masters ?? defaultMasters(),
           departments: old?.departments ?? DEPARTMENTS,
+          changeLog: old?.changeLog ?? [],
         } as unknown as State;
       },
     },
@@ -444,12 +611,15 @@ export function useMe(): User | undefined {
   return users.find((u) => u.id === id && u.active);
 }
 
+/** Live and deleted accounts: a deleted person's name stays on the records they signed. */
+const everyone = (s: State): User[] => [...s.users, ...trashed(s.trash, 'users')];
+
 // Keep the plain userById() and deptById() lookups (used for names everywhere) in step with the store.
-setUserRegistry(useStore.getState().users);
+setUserRegistry(everyone(useStore.getState()));
 setDepartmentRegistry(useStore.getState().departments);
 useStore.subscribe((s, prev) => {
   if (s.departments !== prev.departments) setDepartmentRegistry(s.departments);
-  if (s.users !== prev.users) setUserRegistry(s.users);
+  if (s.users !== prev.users || s.trash !== prev.trash) setUserRegistry(everyone(s));
 });
 
 /** True once saved data has been loaded from device storage. */

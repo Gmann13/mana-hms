@@ -10,7 +10,7 @@ import { visitTotal } from '@/lib/billing';
 import { addDays, dayKey, fmtDate, fmtMoney } from '@/lib/format';
 import { sourceName } from '@/lib/masters';
 import { esc, printHtml, printPage } from '@/lib/print';
-import { useMe, useStore } from '@/store';
+import { useMe, useStore, trashed } from '@/store';
 
 type Range = 7 | 30 | 'month';
 const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -59,7 +59,7 @@ export default function Reports() {
 
     const sources = new Map<string, number>();
     patients.forEach((p) => {
-      const k = sourceName(p.source, st.campaigns, st.masters);
+      const k = sourceName(p.source, [...st.campaigns, ...trashed(st.trash, 'campaigns')], st.masters);
       sources.set(k, (sources.get(k) ?? 0) + 1);
     });
 
@@ -104,7 +104,7 @@ export default function Reports() {
       avgHours,
       log,
     };
-  }, [st.visits, st.patients, st.payments, st.appointments, st.campaigns, st.users, st.departments, st.masters, range, dept, me, isIntern, visible]);
+  }, [st.visits, st.patients, st.payments, st.appointments, st.campaigns, st.users, st.departments, st.masters, range, dept, me, isIntern, visible, st.trash]);
 
   const rangeLabel = `${fmtDate(r.start)} – ${fmtDate(new Date().toISOString())}`;
 

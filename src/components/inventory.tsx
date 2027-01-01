@@ -2,9 +2,9 @@ import { useState } from 'react';
 
 import type { InventoryItem, ItemCategory } from '@/data/types';
 import { cleanCustom, useDepartmentOptions, useFormSetup, useOptions } from '@/lib/masters';
-import { useStore } from '@/store';
+import { useStore, withReason } from '@/store';
 import { CustomFields } from './customFields';
-import { DateField } from './pickers';
+import { askReason, DateField } from './pickers';
 import { Button, ChipSelect, FieldRow, Input, T } from './ui';
 
 export const emptyItem = (): Omit<InventoryItem, 'id'> => ({
@@ -29,11 +29,15 @@ export function ItemForm({ value, onDone }: { value: Omit<InventoryItem, 'id'> &
   const expires = f.category !== 'Instrument' && f.category !== 'Equipment';
   const num = (t: string) => Number(t.replace(/[^\d]/g, '')) || 0;
 
-  const save = () => {
+  const save = async () => {
     if (!f.name.trim() || !f.unit.trim()) return setError('Name and unit are required');
     const [missing] = setup.check({ batch: f.batch, supplier: f.supplier, expiry: expires ? f.expiry : 'not needed' }, f.custom);
     if (missing) return setError(missing);
-    saveItem({ ...f, name: f.name.trim(), custom: cleanCustom(f.custom) });
+    const comment = f.id ? await askReason({ title: `Save changes to ${f.name}?` }) : '';
+    if (comment === undefined) return;
+    const write = () => saveItem({ ...f, name: f.name.trim(), custom: cleanCustom(f.custom) });
+    if (f.id) withReason(comment, write);
+    else write();
     showToast(f.id ? 'Item updated' : 'Item added');
     onDone();
   };

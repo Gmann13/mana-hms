@@ -4,6 +4,7 @@ import { View } from 'react-native';
 import { NotYourPatient } from '@/components/access';
 import { CustomDetails } from '@/components/customFields';
 import { toothLabel } from '@/components/teeth';
+import { RecordActions, RecordChanges } from '@/components/records';
 import { Badge, Button, Card, Empty, Row, Screen, T } from '@/components/ui';
 import { deptById, userById } from '@/data/master';
 import type { PlanItemStatus } from '@/data/types';
@@ -48,6 +49,7 @@ export default function PlanView() {
             </T>
           </View>
           <Button small variant="secondary" icon="create" title="Edit" onPress={() => router.push(`/plans/edit?id=${plan.id}`)} />
+          <RecordActions k="plans" id={plan.id} name={plan.title} back={`/patients/${patient.id}`} />
         </Row>
         <View style={{ height: 8, borderRadius: 4, backgroundColor: C.primarySoft }}>
           <View style={{ height: 8, borderRadius: 4, backgroundColor: C.primary, width: `${pct}%` }} />
@@ -97,6 +99,7 @@ export default function PlanView() {
           </Card>
         );
       })}
+      <RecordChanges k="plans" id={plan.id} />
     </Screen>
   );
 }

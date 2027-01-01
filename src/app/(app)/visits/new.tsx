@@ -6,7 +6,7 @@ import { Pressable, TextInput, View } from 'react-native';
 import { BlockedForm } from '@/components/access';
 import { CustomSection } from '@/components/customFields';
 import { goBack } from '@/components/nav';
-import { DateField } from '@/components/pickers';
+import { askReason, DateField } from '@/components/pickers';
 import { ProcedurePicker } from '@/components/procedures';
 import { ToothField, ToothSelector } from '@/components/teeth';
 import { Badge, Button, Card, Chip, ChipSelect, Columns, Divider, Empty, FieldRow, FooterBar, Input, Row, Screen, Section, T } from '@/components/ui';
@@ -16,8 +16,8 @@ import { canSeePatient } from '@/lib/access';
 import { dayKey, fmtMoney, toDate } from '@/lib/format';
 import { cleanCustom, useDefaultOption, useDepartmentOptions, useFormSetup, useOptions } from '@/lib/masters';
 import { C } from '@/lib/theme';
-import { initialStatus, STATUS_LABEL } from '@/lib/workflow';
-import { useMe, useStore } from '@/store';
+import { canResubmit, initialStatus, STATUS_LABEL } from '@/lib/workflow';
+import { useMe, useStore, withReason } from '@/store';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 
@@ -70,11 +70,14 @@ export default function VisitForm() {
   if (!patient) return <Empty title="Patient not found" />;
   if (!canSeePatient(me, patient)) return <BlockedForm patient={patient} form="Visit" />;
 
+  if (existing && me.role !== 'admin' && !canResubmit(me, existing))
+    return <Empty icon="lock-closed-outline" title="This record is locked" text={`${patient.name}’s visit ${existing.id} can only be changed after a reviewer returns it to its author, or by an admin.`} />;
+  const byAdmin = me.role === 'admin';
   const lastReturn = existing ? [...existing.history].reverse().find((h) => h.action === 'returned') : undefined;
   const total = procedures.reduce((s, p) => s + p.fee, 0);
   const templates = [...rxTemplates].sort((a, b) => Number(b.departmentId === dept) - Number(a.departmentId === dept));
 
-  const save = () => {
+  const save = async () => {
     const e: string[] = [];
     const d = date;
     const tm = time.match(/^(\d{1,2}):(\d{2})$/);
@@ -102,8 +105,10 @@ export default function VisitForm() {
       custom: cleanCustom(custom),
     };
     if (existing) {
-      updateVisit(existing.id, draft);
-      showToast('Corrections resubmitted for sign-off');
+      const comment = await askReason({ title: byAdmin ? `Save changes to visit ${existing.id}?` : 'Resubmit for sign-off?', action: byAdmin ? undefined : 'Resubmit' });
+      if (!comment) return;
+      withReason(comment, () => updateVisit(existing.id, draft));
+      showToast(byAdmin ? 'Visit updated' : 'Corrections resubmitted for sign-off');
       router.replace(`/visits/${existing.id}`);
     } else {
       const v = addVisit(draft, { appointmentId: appointment?.id });
@@ -121,7 +126,7 @@ export default function VisitForm() {
       footer={
         <FooterBar>
           <Button title="Cancel" variant="secondary" onPress={() => goBack('/patients')} />
-          <Button title={existing ? 'Resubmit' : 'Save visit'} icon="checkmark" onPress={save} />
+          <Button title={existing ? (byAdmin ? 'Save changes' : 'Resubmit') : 'Save visit'} icon="checkmark" onPress={save} />
         </FooterBar>
       }>
       <Stack.Screen options={{ title: existing ? 'Correct & Resubmit' : 'Record Visit' }} />

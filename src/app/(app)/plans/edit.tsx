@@ -8,6 +8,7 @@ import { CustomFields } from '@/components/customFields';
 import { goBack } from '@/components/nav';
 import { ProcedurePicker } from '@/components/procedures';
 import { ToothField } from '@/components/teeth';
+import { askReason } from '@/components/pickers';
 import { Badge, Button, ChipSelect, Divider, Empty, FooterBar, Input, Row, Screen, Section, T } from '@/components/ui';
 import { deptById } from '@/data/master';
 import type { CustomValues, DepartmentId, PlanItem } from '@/data/types';
@@ -15,7 +16,7 @@ import { canSeePatient } from '@/lib/access';
 import { fmtMoney } from '@/lib/format';
 import { cleanCustom, useDepartmentOptions, useFormSetup } from '@/lib/masters';
 import { C } from '@/lib/theme';
-import { useMe, useStore } from '@/store';
+import { useMe, useStore, withReason } from '@/store';
 
 /** Create or edit a treatment plan: an ordered list of procedures with an estimate. */
 export default function EditPlan() {
@@ -38,11 +39,14 @@ export default function EditPlan() {
   if (!canSeePatient(me, patient)) return <BlockedForm patient={patient} form="Treatment plan" />;
   const total = items.reduce((s, i) => s + i.fee, 0);
 
-  const save = () => {
+  const save = async () => {
     if (!items.length) return showToast('Add at least one procedure');
     const [missing] = setup.check({ notes }, custom);
     if (missing) return showToast(missing);
-    const plan = savePlan({ id: existing?.id, patientId: patient.id, title: title.trim() || 'Treatment plan', notes: notes.trim() || undefined, items, custom: cleanCustom(custom) });
+    const comment = existing ? await askReason({ title: `Save changes to ${existing.title}?` }) : '';
+    if (comment === undefined) return;
+    const write = () => savePlan({ id: existing?.id, patientId: patient.id, title: title.trim() || 'Treatment plan', notes: notes.trim() || undefined, items, custom: cleanCustom(custom) });
+    const plan = existing ? withReason(comment, write) : write();
     showToast(existing ? 'Plan updated' : 'Treatment plan created');
     router.replace(`/plans/${plan.id}`);
   };

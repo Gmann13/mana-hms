@@ -1,12 +1,13 @@
 import { Ionicons } from '@expo/vector-icons';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, View } from 'react-native';
 
 import { BlockedForm } from '@/components/access';
 import { CustomSection } from '@/components/customFields';
 import { goBack } from '@/components/nav';
-import { SignaturePad } from '@/components/signature';
+import { SignaturePad, SignatureView } from '@/components/signature';
+import { askReason } from '@/components/pickers';
 import { Button, Card, ChipSelect, Empty, FooterBar, Input, Row, Screen, Section, T } from '@/components/ui';
 import type { Consent, CustomValues, Signature } from '@/data/types';
 import { canSeePatient } from '@/lib/access';
@@ -14,26 +15,29 @@ import { cleanCustom, useDefaultOption, useFormSetup, useOptions } from '@/lib/m
 import { C } from '@/lib/theme';
 import { useMe, useStore } from '@/store';
 
+/** Sign a consent, or with ?id=… correct its details (admins only). What the patient signed never changes. */
 export default function NewConsent() {
-  const { patientId, template } = useLocalSearchParams<{ patientId: string; template?: string }>();
+  const { patientId, template, id } = useLocalSearchParams<{ patientId?: string; template?: string; id?: string }>();
   const me = useMe()!;
-  const patient = useStore((s) => s.patients.find((p) => p.id === patientId));
+  const existing = useStore((s) => s.consents.find((c) => c.id === id));
+  const updateRecord = useStore((s) => s.updateRecord);
+  const patient = useStore((s) => s.patients.find((p) => p.id === (existing?.patientId ?? patientId)));
   const addConsent = useStore((s) => s.addConsent);
   const showToast = useStore((s) => s.showToast);
 
   const setup = useFormSetup('consent');
   const forms = useStore((s) => s.masters.consentForms).filter((t) => !t.off);
   const [templateId, setTemplateId] = useState((forms.find((t) => t.id === (template ?? 'extraction')) ?? forms[0]).id);
-  const tpl = forms.find((t) => t.id === templateId) ?? forms[0];
+  const tpl = existing ?? forms.find((t) => t.id === templateId) ?? forms[0];
   const firstLanguage = useDefaultOption('language', 'English');
-  const [custom, setCustom] = useState<CustomValues>({});
+  const [custom, setCustom] = useState<CustomValues>(existing?.custom ?? {});
   const minor = (patient?.age ?? 30) < 18;
-  const [procedure, setProcedure] = useState('');
-  const [language, setLanguage] = useState(patient?.preferredLanguage ?? firstLanguage);
+  const [procedure, setProcedure] = useState(existing?.procedure ?? '');
+  const [language, setLanguage] = useState(existing?.language ?? patient?.preferredLanguage ?? firstLanguage);
   const languages = useOptions('language', language);
-  const [relation, setRelation] = useState<Consent['relation']>(minor ? 'Parent' : 'Self');
+  const [relation, setRelation] = useState<Consent['relation']>(existing?.relation ?? (minor ? 'Parent' : 'Self'));
   const relations = useOptions('relation', relation);
-  const [signerName, setSignerName] = useState(minor ? '' : (patient?.name ?? ''));
+  const [signerName, setSignerName] = useState(existing?.signerName ?? (minor ? '' : (patient?.name ?? '')));
   const [explained, setExplained] = useState(false);
   const [signature, setSignature] = useState<Signature | undefined>();
   const [error, setError] = useState('');
@@ -41,12 +45,22 @@ export default function NewConsent() {
   if (!patient) return <Empty title="Patient not found" />;
   if (!canSeePatient(me, patient)) return <BlockedForm patient={patient} form="Consent" />;
 
-  const save = () => {
+  if (id && me.role !== 'admin') return <Empty icon="lock-closed-outline" title="Admins only" />;
+
+  const save = async () => {
     if (!signerName.trim()) return setError('Enter the name of the person signing');
-    if (!explained) return setError('Confirm that the procedure was explained');
-    if (!signature) return setError('Signature is required');
+    if (!existing && !explained) return setError('Confirm that the procedure was explained');
     const [missing] = setup.check({ procedure }, custom);
     if (missing) return setError(missing);
+    if (existing) {
+      const comment = await askReason({ title: 'Save changes to this consent?' });
+      if (!comment) return;
+      updateRecord('consents', existing.id, { procedure: procedure.trim() || existing.title, language, signerName: signerName.trim(), relation, custom: cleanCustom(custom) }, comment);
+      showToast('Consent updated');
+      router.replace(`/consent/${existing.id}`);
+      return;
+    }
+    if (!signature) return setError('Signature is required');
     const c = addConsent({
       patientId: patient.id,
       templateId: tpl.id,
@@ -69,9 +83,10 @@ export default function NewConsent() {
       footer={
         <FooterBar>
           <Button title="Cancel" variant="secondary" onPress={() => goBack(`/patients/${patient.id}`)} />
-          <Button title="Save consent" icon="checkmark" onPress={save} />
+          <Button title={existing ? 'Save changes' : 'Save consent'} icon="checkmark" onPress={save} />
         </FooterBar>
       }>
+      {existing && <Stack.Screen options={{ title: 'Edit Consent' }} />}
       <T variant="muted">
         {patient.name} · {patient.id} · {patient.age} y
       </T>
@@ -81,7 +96,7 @@ export default function NewConsent() {
         </View>
       )}
       <Section title="Consent form">
-        <ChipSelect label="Form" value={tpl.id} onChange={setTemplateId} options={forms.map((t) => ({ value: t.id, label: t.title }))} />
+        {existing ? <T variant="muted">{existing.title}. The wording and the signature are what the patient signed, so they can’t be edited.</T> : <ChipSelect label="Form" value={tpl.id} onChange={setTemplateId} options={forms.map((t) => ({ value: t.id, label: t.title }))} />}
         {setup.on('procedure') && (
           <Input label="Procedure / tooth" required={setup.req('procedure')} value={procedure} onChangeText={setProcedure} placeholder={`e.g. ${tpl.title} wrt 38`} />
         )}
@@ -89,13 +104,13 @@ export default function NewConsent() {
           <T style={{ lineHeight: 22 }}>{tpl.body}</T>
         </Card>
         <ChipSelect label="Explained in" value={language} onChange={setLanguage} options={languages} />
-        <Pressable onPress={() => setExplained(!explained)} style={{ flexDirection: 'row', gap: 10, alignItems: 'flex-start' }}>
+        {!existing && <Pressable onPress={() => setExplained(!explained)} style={{ flexDirection: 'row', gap: 10, alignItems: 'flex-start' }}>
           <Ionicons name={explained ? 'checkbox' : 'square-outline'} size={22} color={explained ? C.primary : C.muted} />
           <T style={{ flex: 1 }}>
             I have explained the nature, benefits, risks and alternatives of this procedure to the patient{minor ? '’s parent/guardian' : ''} in {language}, and
             their questions have been answered. — {me.name}
           </T>
-        </Pressable>
+        </Pressable>}
       </Section>
       <CustomSection form="consent" value={custom} onChange={setCustom} />
       <Section title="Signed by">
@@ -111,11 +126,11 @@ export default function NewConsent() {
         />
         <Input label="Name of person signing" required value={signerName} onChangeText={setSignerName} />
         {minor && <T variant="small">Patient is a minor; a parent or guardian must sign.</T>}
-        <SignaturePad onChange={setSignature} />
-        <Row gap={6}>
+        {existing ? <SignatureView sig={existing.signature} /> : <SignaturePad onChange={setSignature} />}
+        {!existing && <Row gap={6}>
           <Ionicons name="shield-checkmark" size={14} color={C.muted} />
           <T variant="small">Witnessed by {me.name} · date and time are recorded on save.</T>
-        </Row>
+        </Row>}
       </Section>
     </Screen>
   );

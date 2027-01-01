@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { View } from 'react-native';
 
 import { KIND_LABEL, MessageRow, MSG_STATUS } from '@/components/messages';
-import { Sheet } from '@/components/pickers';
+import { askReason, Sheet } from '@/components/pickers';
 import { Button, Card, Chip, Empty, Input, Row, Screen, Section, Stat, T } from '@/components/ui';
 import { deptById } from '@/data/master';
 import type { Message, MessageKind, MessageStatus, SmsTemplate } from '@/data/types';
@@ -12,7 +12,7 @@ import { ledgerFor } from '@/lib/billing';
 import { addDays, dayKey, fmtDate, fmtMoney, isToday } from '@/lib/format';
 import { fillTemplate, smsParts, varsForAppointment } from '@/lib/sms';
 import { C } from '@/lib/theme';
-import { useMe, useStore } from '@/store';
+import { useMe, useStore, withReason } from '@/store';
 
 type Draft = Omit<Message, 'id' | 'status' | 'createdAt' | 'by'>;
 
@@ -173,8 +173,10 @@ export default function SmsDashboard() {
             <Button
               icon="checkmark"
               title="Save template"
-              onPress={() => {
-                st.saveSmsTemplate(tpl);
+              onPress={async () => {
+                const comment = await askReason({ title: `Save changes to ${tpl.name}?` });
+                if (!comment) return;
+                withReason(comment, () => st.saveSmsTemplate(tpl));
                 setTpl(null);
                 st.showToast('Template saved');
               }}

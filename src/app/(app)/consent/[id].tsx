@@ -3,6 +3,7 @@ import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { NotYourPatient } from '@/components/access';
 import { CustomDetails } from '@/components/customFields';
 import { signatureSvg, SignatureView } from '@/components/signature';
+import { RecordActions, RecordChanges } from '@/components/records';
 import { Button, Card, Divider, Empty, Field, FieldRow, Row, Screen, T } from '@/components/ui';
 import { userById } from '@/data/master';
 import { canSeePatient } from '@/lib/access';
@@ -69,7 +70,9 @@ export default function ConsentView() {
       <Row gap={10} wrap style={{ justifyContent: 'flex-end' }}>
         <Button variant="secondary" icon="folder-open" title="Patient file" onPress={() => router.push(`/patients/${patient.id}`)} />
         <Button icon="print" title="Print / share" onPress={print} />
+        <RecordActions k="consents" id={c.id} name={`consent: ${c.title}`} onEdit={() => router.push(`/consent/new?id=${c.id}`)} back={`/patients/${patient.id}`} />
       </Row>
+      <RecordChanges k="consents" id={c.id} />
     </Screen>
   );
 }

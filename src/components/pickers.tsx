@@ -1,18 +1,19 @@
 import { Ionicons } from '@expo/vector-icons';
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useState, type ReactNode } from 'react';
 import { Modal, Pressable, ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { create } from 'zustand';
 
 import { deptById } from '@/data/master';
 import type { Patient } from '@/data/types';
 import { useVisiblePatients } from '@/lib/access';
 import { addDays, dayKey, fmtDate, toDate } from '@/lib/format';
 import { C, R, useLayout } from '@/lib/theme';
-import { Avatar, Badge, Button, Chip, Row, SearchBox, T } from './ui';
+import { Avatar, Badge, Button, Chip, Input, Row, SearchBox, T } from './ui';
 
 /* ---------- Sheet: bottom sheet on phones, centred dialog on wider screens ---------- */
 
-export function Sheet({ open, onClose, title, children }: { open: boolean; onClose: () => void; title: string; children: ReactNode }) {
+export function Sheet({ open, onClose, title, children, plain }: { open: boolean; onClose: () => void; title: string; children: ReactNode; plain?: boolean }) {
   const { isPhone } = useLayout();
   const insets = useSafeAreaInsets();
   return (
@@ -41,7 +42,64 @@ export function Sheet({ open, onClose, title, children }: { open: boolean; onClo
           </ScrollView>
         </Pressable>
       </Pressable>
+      {/* A comment asked for from inside this sheet has to open on top of it. */}
+      {!plain && <ReasonHost />}
     </Modal>
+  );
+}
+
+/* ---------- Comment dialog: every edit and delete says why ---------- */
+
+interface Ask {
+  title: string;
+  text?: string;
+  /** Button label. */
+  action?: string;
+  danger?: boolean;
+}
+const useAsk = create<{ ask?: Ask & { done: (comment?: string) => void }; hosts: string[] }>()(() => ({ hosts: [] }));
+
+/** Ask the user for a comment. Resolves to undefined if they cancel. */
+export const askReason = (ask: Ask) =>
+  new Promise<string | undefined>((resolve) => {
+    useAsk.getState().ask?.done();
+    useAsk.setState({
+      ask: {
+        ...ask,
+        done: (comment) => {
+          useAsk.setState({ ask: undefined });
+          resolve(comment);
+        },
+      },
+    });
+  });
+
+/** Shows the dialog. One sits in the app shell and one in every open sheet; the newest one is used. */
+export function ReasonHost() {
+  const id = useId();
+  const ask = useAsk((s) => s.ask);
+  const top = useAsk((s) => s.hosts[s.hosts.length - 1] === id);
+  useEffect(() => {
+    useAsk.setState((s) => ({ hosts: [...s.hosts, id] }));
+    return () => useAsk.setState((s) => ({ hosts: s.hosts.filter((h) => h !== id) }));
+  }, [id]);
+  // Mounted only while needed, so it opens above whatever is already on screen.
+  return ask && top ? <ReasonSheet ask={ask} /> : null;
+}
+
+function ReasonSheet({ ask }: { ask: Ask & { done: (comment?: string) => void } }) {
+  const [comment, setComment] = useState('');
+  const text = comment.trim();
+  return (
+    <Sheet open plain onClose={() => ask.done()} title={ask.title}>
+      {ask.text && <T>{ask.text}</T>}
+      <Input label="Comment" required value={comment} onChangeText={setComment} placeholder="Why is this change needed?" multiline autoFocus />
+      <T variant="small">Saved in the change log with your name, the date and what changed.</T>
+      <Row gap={10} style={{ justifyContent: 'flex-end' }}>
+        <Button title="Cancel" variant="secondary" onPress={() => ask.done()} />
+        <Button title={ask.action ?? 'Save changes'} icon={ask.danger ? 'trash' : 'checkmark'} variant={ask.danger ? 'danger' : 'primary'} disabled={!text} onPress={() => ask.done(text)} />
+      </Row>
+    </Sheet>
   );
 }
 

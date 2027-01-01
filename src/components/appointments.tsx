@@ -5,8 +5,10 @@ import { deptById, userById } from '@/data/master';
 import type { Appointment, AppointmentStatus } from '@/data/types';
 import { fmtDate } from '@/lib/format';
 import { C } from '@/lib/theme';
-import { useMe, useStore } from '@/store';
+import { useMe, useStore, withReason } from '@/store';
 import { CustomLine } from '@/components/customFields';
+import { askReason } from './pickers';
+import { RecordActions } from './records';
 import { Badge, Button, Card, Row, T, type IconName } from './ui';
 
 export const APPT_STATUS: Record<AppointmentStatus, { label: string; fg: string; bg: string; icon: IconName }> = {
@@ -36,6 +38,13 @@ export function AppointmentRow({ a, compact, showDate }: { a: Appointment; compa
   const clinician = userById(a.clinicianId);
   const open = a.status === 'scheduled' || a.status === 'checked_in';
 
+  const visitExists = useStore((s) => s.visits.some((v) => v.id === a.visitId));
+  const cancel = async () => {
+    const comment = await askReason({ title: `Cancel ${patient?.name ?? 'this'}’s appointment?`, action: 'Cancel appointment' });
+    if (!comment) return;
+    withReason(comment, () => setStatus(a.id, 'cancelled'));
+    showToast('Appointment cancelled');
+  };
   const startVisit = () => router.push(`/visits/new?patientId=${a.patientId}&appointmentId=${a.id}`);
 
   return (
@@ -59,18 +68,19 @@ export function AppointmentRow({ a, compact, showDate }: { a: Appointment; compa
           {!compact && <CustomLine form="appointment" value={a.custom} />}
         </View>
       </Row>
-      {!compact && (open || a.visitId) && (
+      {!compact && (open || visitExists || me.role === 'admin') && (
         <Row wrap gap={8} style={{ justifyContent: 'flex-end' }}>
           {a.status === 'scheduled' && (
             <>
               <Button small variant="ghost" title="No-show" onPress={() => setStatus(a.id, 'no_show')} />
-              <Button small variant="ghost" title="Cancel" onPress={() => { setStatus(a.id, 'cancelled'); showToast('Appointment cancelled'); }} />
+              <Button small variant="ghost" title="Cancel" onPress={cancel} />
               <Button small variant="secondary" icon="swap-horizontal" title="Reschedule" onPress={() => router.push(`/appointments/new?reschedule=${a.id}`)} />
               <Button small variant="secondary" icon="log-in" title="Check in" onPress={() => { setStatus(a.id, 'checked_in'); showToast(`${patient?.name} checked in`); }} />
             </>
           )}
           {a.status === 'checked_in' && me.role !== 'admin' && <Button small icon="medkit" title="Start visit" onPress={startVisit} />}
-          {a.visitId && <Button small variant="ghost" icon="document-text" title="View visit" onPress={() => router.push(`/visits/${a.visitId}`)} />}
+          {visitExists && <Button small variant="ghost" icon="document-text" title="View visit" onPress={() => router.push(`/visits/${a.visitId}`)} />}
+          <RecordActions k="appointments" id={a.id} name={`${patient?.name ?? 'this'}’s appointment`} onEdit={() => router.push(`/appointments/new?edit=${a.id}`)} />
         </Row>
       )}
     </Card>

@@ -1,20 +1,41 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Pressable, View } from 'react-native';
 
-import { Sheet } from '@/components/pickers';
+import { askReason, Sheet } from '@/components/pickers';
+import { confirmDelete } from '@/components/records';
 import { Badge, Button, Chip, ChipSelect, Divider, Empty, FieldRow, Input, Row, Screen, Section, T, type IconName } from '@/components/ui';
-import type { ConsentForm, CustomField, Department, FormId, ListId, MasterOption, Medicine } from '@/data/types';
+import type { ConsentForm, CustomField, Department, FormId, ListId, MasterOption, Masters, Medicine } from '@/data/types';
 import { allOptions, FIELD_TYPES, formById, FORMS, LISTS } from '@/lib/masters';
 import { C } from '@/lib/theme';
-import { useMe, useStore } from '@/store';
+import { useMe, useStore, withReason } from '@/store';
+
+/** The comment for this visit to the page: asked for at the first change, then used for the rest. */
+const pageComment: { text?: string } = {};
+const forgetComment = () => {
+  pageComment.text = undefined;
+};
+
+/** Change the masters with a comment. Resolves to false if the admin cancels. */
+function useEditMasters() {
+  const update = useStore((s) => s.updateMasters);
+  return async (fn: (m: Masters) => Masters) => {
+    const comment =
+      pageComment.text ?? (await askReason({ title: 'Why are you changing this form?', text: 'Asked once. It is saved with every change you make until you leave this page.', action: 'Continue' }));
+    if (!comment) return false;
+    pageComment.text = comment;
+    withReason(comment, () => update(fn));
+    return true;
+  };
+}
 
 /** Masters: set up one form (or the department list). Admins only. */
 export default function MasterScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const me = useMe()!;
   const form = formById(id);
+  useEffect(() => forgetComment, [id]);
   if (me.role !== 'admin') return <Empty icon="lock-closed-outline" title="Admins only" />;
   if (id === 'departments')
     return (
@@ -82,7 +103,7 @@ const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLow
 
 function OptionList({ id, form }: { id: ListId; form: FormId }) {
   const masters = useStore((s) => s.masters);
-  const updateMasters = useStore((s) => s.updateMasters);
+  const updateMasters = useEditMasters();
   const showToast = useStore((s) => s.showToast);
   const [text, setText] = useState('');
   const def = LISTS[id];
@@ -92,7 +113,7 @@ function OptionList({ id, form }: { id: ListId; form: FormId }) {
   const save = (next: MasterOption[]) => updateMasters((m) => ({ ...m, lists: { ...m.lists, [id]: next } }));
   const shown = list.filter((o) => !o.off).length;
 
-  const add = () => {
+  const add = async () => {
     let value = text.trim();
     if (!value) return;
     if (isTime) {
@@ -103,7 +124,7 @@ function OptionList({ id, form }: { id: ListId; form: FormId }) {
     const clash = list.find((o) => same(o.label, value) || same(o.value, value));
     if (clash) return showToast(clash.off ? `“${clash.label}” is already in the list, but hidden` : `“${clash.label}” is already in the list`);
     const next = [...list, { value, label: value }];
-    save(isTime ? next.sort((a, b) => a.value.localeCompare(b.value)) : next);
+    if (!(await save(isTime ? next.sort((a, b) => a.value.localeCompare(b.value)) : next))) return;
     setText('');
     showToast(`Added “${value}”`);
   };
@@ -160,7 +181,7 @@ function OptionList({ id, form }: { id: ListId; form: FormId }) {
 
 function StandardFields({ form, fields }: { form: FormId; fields: [string, string][] }) {
   const builtIn = useStore((s) => s.masters.builtIn);
-  const updateMasters = useStore((s) => s.updateMasters);
+  const updateMasters = useEditMasters();
   const set = (key: string, patch: { off?: boolean; required?: boolean }) =>
     updateMasters((m) => ({ ...m, builtIn: { ...m.builtIn, [`${form}.${key}`]: { ...m.builtIn[`${form}.${key}`], ...patch } } }));
   return (
@@ -192,7 +213,7 @@ type FieldDraft = Omit<CustomField, 'id' | 'options'> & { id?: string; options: 
 function AddedFields({ form }: { form: FormId }) {
   const all = useStore((s) => s.masters.fields);
   const records = useStore((s) => s[formById(form)!.records]) as { custom?: Record<string, unknown> }[];
-  const updateMasters = useStore((s) => s.updateMasters);
+  const updateMasters = useEditMasters();
   const showToast = useStore((s) => s.showToast);
   const [draft, setDraft] = useState<FieldDraft | null>(null);
   const [error, setError] = useState('');
@@ -204,7 +225,7 @@ function AddedFields({ form }: { form: FormId }) {
     setDraft(d);
   };
 
-  const submit = () => {
+  const submit = async () => {
     if (!draft) return;
     const label = draft.label.trim();
     if (!label) return setError('Give the field a name');
@@ -213,7 +234,7 @@ function AddedFields({ form }: { form: FormId }) {
     const options = draft.options.split('\n').map((o) => o.trim()).filter((o, i, xs) => o && xs.findIndex((y) => same(y, o)) === i);
     if (isChoice && options.length < 2) return setError('Enter at least two options, one per line');
     const field: CustomField = { id: draft.id ?? newId('f'), form, label, type: draft.type, required: draft.required, off: draft.off, ...(isChoice ? { options } : {}) };
-    save(draft.id ? fields.map((f) => (f.id === field.id ? field : f)) : [...fields, field]);
+    if (!(await save(draft.id ? fields.map((f) => (f.id === field.id ? field : f)) : [...fields, field]))) return;
     showToast(draft.id ? 'Field updated' : `“${label}” added to the form`);
     setDraft(null);
   };
@@ -260,7 +281,11 @@ function AddedFields({ form }: { form: FormId }) {
             <Row>
               <Chip label="Required" icon={draft.required ? 'checkbox' : 'square-outline'} selected={!!draft.required} onPress={() => setDraft({ ...draft, required: !draft.required })} />
             </Row>
-            <FieldActions field={fields.find((f) => f.id === draft.id)} uses={uses} onDelete={(f) => { save(fields.filter((x) => x.id !== f.id)); setDraft(null); showToast('Field deleted'); }} onSave={submit} />
+            <FieldActions field={fields.find((f) => f.id === draft.id)} uses={uses} onDelete={async (f) => {
+                if (!(await save(fields.filter((x) => x.id !== f.id)))) return;
+                setDraft(null);
+                showToast('Field deleted');
+              }} onSave={submit} />
           </>
         )}
       </Sheet>
@@ -285,18 +310,18 @@ function FieldActions({ field, uses, onDelete, onSave }: { field?: CustomField; 
 
 function Medicines() {
   const list = useStore((s) => s.masters.medicines);
-  const updateMasters = useStore((s) => s.updateMasters);
+  const updateMasters = useEditMasters();
   const showToast = useStore((s) => s.showToast);
   const [draft, setDraft] = useState<(Medicine & { index: number }) | null>(null);
   const save = (medicines: Medicine[]) => updateMasters((m) => ({ ...m, medicines }));
 
-  const submit = () => {
+  const submit = async () => {
     if (!draft) return;
     const { index, ...med } = draft;
     const clean = { ...med, name: med.name.trim() };
     if (!clean.name) return showToast('Enter the medicine name');
     if (list.some((m, i) => i !== index && same(m.name, clean.name))) return showToast(`“${clean.name}” is already in the list`);
-    save(index < 0 ? [...list, clean] : list.map((m, i) => (i === index ? clean : m)));
+    if (!(await save(index < 0 ? [...list, clean] : list.map((m, i) => (i === index ? clean : m))))) return;
     setDraft(null);
   };
 
@@ -338,17 +363,17 @@ function Medicines() {
 
 function ConsentForms() {
   const list = useStore((s) => s.masters.consentForms);
-  const updateMasters = useStore((s) => s.updateMasters);
+  const updateMasters = useEditMasters();
   const showToast = useStore((s) => s.showToast);
   const [draft, setDraft] = useState<ConsentForm | null>(null);
   const save = (consentForms: ConsentForm[]) => updateMasters((m) => ({ ...m, consentForms }));
   const shown = list.filter((f) => !f.off).length;
 
-  const submit = () => {
+  const submit = async () => {
     if (!draft) return;
     const clean = { ...draft, title: draft.title.trim(), body: draft.body.trim() };
     if (!clean.title || !clean.body) return showToast('Enter a title and the consent wording');
-    save(clean.id ? list.map((f) => (f.id === clean.id ? clean : f)) : [...list, { ...clean, id: newId('cf') }]);
+    if (!(await save(clean.id ? list.map((f) => (f.id === clean.id ? clean : f)) : [...list, { ...clean, id: newId('cf') }]))) return;
     showToast('Consent form saved');
     setDraft(null);
   };
@@ -396,24 +421,31 @@ function Departments() {
   const showToast = useStore((s) => s.showToast);
   const [draft, setDraft] = useState<(Omit<Department, 'id'> & { id?: string }) | null>(null);
 
+  const toggle = async (d: Department) => {
+    const comment = await askReason({ title: `${d.off ? 'Show' : 'Hide'} ${d.name}?`, action: d.off ? 'Show' : 'Hide' });
+    if (comment) withReason(comment, () => saveDepartment({ ...d, off: !d.off }));
+  };
   const covered = (d: Department) => {
     const staff = users.filter((u) => u.active && u.departments.includes(d.id));
     return { pg: staff.some((u) => u.role === 'pg'), senior: staff.some((u) => u.role === 'faculty' || u.role === 'hod') };
   };
 
-  const submit = () => {
+  const submit = async () => {
     if (!draft) return;
     const clean = { ...draft, name: draft.name.trim(), short: draft.short.trim() };
     if (!clean.name || !clean.short) return showToast('Enter a name and a short name');
     if (list.some((d) => d.id !== clean.id && (same(d.name, clean.name) || same(d.short, clean.short)))) return showToast('Another department already uses that name');
-    saveDepartment(clean);
+    const comment = clean.id ? await askReason({ title: `Save changes to ${clean.name}?` }) : '';
+    if (comment === undefined) return;
+    if (clean.id) withReason(comment, () => saveDepartment(clean));
+    else saveDepartment(clean);
     showToast(clean.id ? 'Department updated' : `${clean.name} added`);
     setDraft(null);
   };
 
   return (
     <Section title={`Departments (${list.length})`} right={<Button small icon="add" title="Add department" onPress={() => setDraft({ name: '', short: '' })} />}>
-      <T variant="small">Used on every form. Renaming updates past records too; hiding only removes a department from new ones. OPD can’t be hidden, because patients start there.</T>
+      <T variant="small">Used on every form. Renaming updates past records too; hiding only removes a department from new ones. A department in use can’t be deleted. OPD can’t be hidden, because patients start there.</T>
       <Divider />
       {list.map((d) => {
         const c = covered(d);
@@ -425,9 +457,10 @@ function Departments() {
             actions={
               <>
                 {d.id !== 'opd' && (
-                  <IconBtn icon={d.off ? 'eye-off' : 'eye'} label={`${d.off ? 'Show' : 'Hide'} ${d.name}`} onPress={() => saveDepartment({ ...d, off: !d.off })} />
+                  <IconBtn icon={d.off ? 'eye-off' : 'eye'} label={`${d.off ? 'Show' : 'Hide'} ${d.name}`} onPress={() => toggle(d)} />
                 )}
                 <IconBtn icon="create-outline" label={`Edit ${d.name}`} onPress={() => setDraft(d)} />
+                {d.id !== 'opd' && <IconBtn icon="trash-outline" danger label={`Delete ${d.name}`} onPress={() => confirmDelete('departments', d.id, d.name)} />}
               </>
             }>
             <T>

@@ -4,13 +4,13 @@ import { View } from 'react-native';
 
 import { CustomSection } from '@/components/customFields';
 import { goBack } from '@/components/nav';
-import { DateField } from '@/components/pickers';
+import { askReason, DateField } from '@/components/pickers';
 import { Button, ChipSelect, FieldRow, FooterBar, Input, Screen, Section, T } from '@/components/ui';
 import type { Campaign, CampaignType } from '@/data/types';
 import { dayKey } from '@/lib/format';
 import { cleanCustom, useDefaultOption, useDepartmentOptions, useFormSetup, useOptions } from '@/lib/masters';
 import { C } from '@/lib/theme';
-import { useStore } from '@/store';
+import { useStore, withReason } from '@/store';
 
 export default function EditCampaign() {
   const { id } = useLocalSearchParams<{ id?: string }>();
@@ -39,12 +39,15 @@ export default function EditCampaign() {
   const [error, setError] = useState('');
   const num = (t: string) => Number(t.replace(/\D/g, '')) || 0;
 
-  const save = () => {
+  const save = async () => {
     if (!f.name.trim() || !f.location.trim()) return setError('Name and location are required');
     if (f.endDate < f.startDate) return setError('End date is before start date');
     const [missing] = setup.check({ ...f }, f.custom);
     if (missing) return setError(missing);
-    const c = saveCampaign({ ...f, id: existing?.id, name: f.name.trim(), custom: cleanCustom(f.custom) });
+    const comment = existing ? await askReason({ title: `Save changes to ${existing.name}?` }) : '';
+    if (comment === undefined) return;
+    const write = () => saveCampaign({ ...f, id: existing?.id, name: f.name.trim(), custom: cleanCustom(f.custom) });
+    const c = existing ? withReason(comment, write) : write();
     showToast(existing ? 'Campaign updated' : 'Campaign created');
     router.replace(`/admin/campaigns/${c.id}`);
   };

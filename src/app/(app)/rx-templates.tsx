@@ -3,13 +3,14 @@ import { useState } from 'react';
 import { Pressable, TextInput, View } from 'react-native';
 
 import { CustomFields } from '@/components/customFields';
-import { Sheet } from '@/components/pickers';
+import { askReason, Sheet } from '@/components/pickers';
+import { confirmDelete } from '@/components/records';
 import { Badge, Button, Card, Chip, ChipSelect, Input, Row, Screen, T } from '@/components/ui';
 import { deptById } from '@/data/master';
 import type { Medicine, RxTemplate } from '@/data/types';
 import { cleanCustom, useDepartmentOptions, useFormSetup } from '@/lib/masters';
 import { C } from '@/lib/theme';
-import { useMe, useStore } from '@/store';
+import { useMe, useStore, withReason } from '@/store';
 
 type Draft = Omit<RxTemplate, 'id'> & { id?: string };
 
@@ -18,7 +19,6 @@ export default function RxTemplates() {
   const me = useMe()!;
   const templates = useStore((s) => s.rxTemplates);
   const save = useStore((s) => s.saveRxTemplate);
-  const remove = useStore((s) => s.deleteRxTemplate);
   const showToast = useStore((s) => s.showToast);
   const canEdit = me.role !== 'intern';
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -29,13 +29,17 @@ export default function RxTemplates() {
   const updMed = (i: number, k: keyof Medicine, v: string) =>
     draft && setDraft({ ...draft, medicines: draft.medicines.map((m, j) => (j === i ? { ...m, [k]: v } : m)) });
 
-  const submit = () => {
+  const submit = async () => {
     if (!draft) return;
     const medicines = draft.medicines.filter((m) => m.name.trim());
     if (!draft.name.trim() || !medicines.length) return showToast('Give the template a name and at least one medicine');
     const [missing] = setup.check({ advice: draft.advice }, draft.custom);
     if (missing) return showToast(missing);
-    save({ ...draft, name: draft.name.trim(), medicines, custom: cleanCustom(draft.custom) });
+    const comment = draft.id ? await askReason({ title: `Save changes to ${draft.name}?` }) : '';
+    if (comment === undefined) return;
+    const write = () => save({ ...draft, name: draft.name.trim(), medicines, custom: cleanCustom(draft.custom) });
+    if (draft.id) withReason(comment, write);
+    else write();
     showToast('Template saved');
     setDraft(null);
   };
@@ -104,10 +108,8 @@ export default function RxTemplates() {
                 <Button
                   variant="danger"
                   title="Delete"
-                  onPress={() => {
-                    remove(draft.id!);
-                    setDraft(null);
-                    showToast('Template deleted');
+                  onPress={async () => {
+                    if (await confirmDelete('rxTemplates', draft.id!, draft.name)) setDraft(null);
                   }}
                 />
               )}

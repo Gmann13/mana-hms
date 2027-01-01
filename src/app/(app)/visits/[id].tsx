@@ -7,6 +7,7 @@ import { NotYourPatient } from '@/components/access';
 import { CustomDetails } from '@/components/customFields';
 import { visitTotal } from '@/components/domain';
 import { summarizeTeeth, toothLabel } from '@/components/teeth';
+import { RecordActions, RecordChanges } from '@/components/records';
 import { Badge, Button, Card, Columns, Empty, Field, FieldRow, FooterBar, Input, Row, Screen, Section, StatusBadge, T } from '@/components/ui';
 import { deptById, ROLE_LABEL, userById } from '@/data/master';
 import type { Visit } from '@/data/types';
@@ -16,7 +17,7 @@ import { C } from '@/lib/theme';
 import { canSeePatient } from '@/lib/access';
 import { useLogView } from '@/lib/accessLog';
 import { canApprove, canResubmit, canVerify } from '@/lib/workflow';
-import { useMe, useStore } from '@/store';
+import { useMe, useStore, withReason } from '@/store';
 
 export default function VisitDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -77,7 +78,7 @@ ${v.followUpDate ? `<p><span class="muted">Review on:</span> <b>${fmtDate(v.foll
                 variant="danger"
                 disabled={!comment.trim()}
                 onPress={() => {
-                  returnVisit(v.id, comment.trim());
+                  withReason(comment.trim(), () => returnVisit(v.id, comment.trim()));
                   setReturning(false);
                   setComment('');
                   showToast(`Returned to ${userById(v.doctorId)?.name}`);
@@ -127,6 +128,11 @@ ${v.followUpDate ? `<p><span class="muted">Review on:</span> <b>${fmtDate(v.foll
           </Row>
           <StatusBadge status={v.status} long />
         </Row>
+        {me.role === 'admin' && (
+          <Row gap={8} style={{ justifyContent: 'flex-end' }}>
+            <RecordActions k="visits" id={v.id} name={`visit ${v.id}`} onEdit={() => router.push(`/visits/new?visitId=${v.id}`)} back={`/patients/${patient.id}`} />
+          </Row>
+        )}
         <Row style={{ justifyContent: 'space-between' }} wrap>
           <T style={{ fontWeight: '700' }}>
             {patient.name}
@@ -237,13 +243,14 @@ ${v.followUpDate ? `<p><span class="muted">Review on:</span> <b>${fmtDate(v.foll
                 <T>
                   <T style={{ fontWeight: '600' }}>{u?.name}</T> {EVENT_TEXT[h.action]}
                 </T>
-                {h.comment && <T style={{ color: C.danger }}>“{h.comment}”</T>}
+                {h.comment && <T style={{ color: h.action === 'returned' ? C.danger : C.primaryDark }}>“{h.comment}”</T>}
                 <T variant="small">{fmtDateTime(h.at)}</T>
               </View>
             </Row>
           );
         })}
       </Section>
+      <RecordChanges k="visits" id={v.id} />
     </Screen>
   );
 }
@@ -254,6 +261,7 @@ const EVENT_TEXT = {
   approved: 'approved',
   returned: 'returned it for correction',
   resubmitted: 'resubmitted with corrections',
+  edited: 'edited this record',
 } as const;
 const EVENT_ICON = {
   created: 'create-outline',
@@ -261,6 +269,7 @@ const EVENT_ICON = {
   approved: 'shield-checkmark-outline',
   returned: 'arrow-undo-outline',
   resubmitted: 'refresh-outline',
+  edited: 'create-outline',
 } as const;
 
 /** Treated by → Verified by → Approved by */

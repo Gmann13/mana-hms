@@ -3,13 +3,14 @@ import { useMemo, useState } from 'react';
 import { Pressable, View } from 'react-native';
 
 import { CustomFields } from '@/components/customFields';
-import { Sheet } from '@/components/pickers';
+import { askReason, Sheet } from '@/components/pickers';
+import { confirmDelete } from '@/components/records';
 import { Button, Chip, ChipSelect, FieldRow, Input, Row, Screen, SearchBox, Section, T } from '@/components/ui';
 import type { DepartmentId, Procedure } from '@/data/types';
 import { fmtMoney } from '@/lib/format';
 import { cleanCustom, useDepartmentOptions, useFormSetup } from '@/lib/masters';
 import { C } from '@/lib/theme';
-import { useMe, useStore } from '@/store';
+import { useMe, useStore, withReason } from '@/store';
 
 /** Billing master: procedure price list. Admins and HODs can edit. */
 export default function FeeMaster() {
@@ -39,14 +40,18 @@ export default function FeeMaster() {
     setEditing({ code: '', name: '', departmentId: me.departments[0] ?? 'opd', fee: 0 });
   };
 
-  const save = () => {
+  const save = async () => {
     if (!editing) return;
     const code = editing.code.trim().toUpperCase();
     if (!code || !editing.name.trim() || editing.fee <= 0) return showToast('Code, name and a fee are required');
     if (isNew && procedures.some((p) => p.code === code)) return showToast(`Code ${code} already exists`);
     const [missing] = setup.check({}, editing.custom);
     if (missing) return showToast(missing);
-    saveProcedure({ ...editing, code, name: editing.name.trim(), custom: cleanCustom(editing.custom) });
+    const comment = isNew ? '' : await askReason({ title: `Save changes to ${editing.name}?` });
+    if (comment === undefined) return;
+    const write = () => saveProcedure({ ...editing, code, name: editing.name.trim(), custom: cleanCustom(editing.custom) });
+    if (isNew) write();
+    else withReason(comment, write);
     showToast(isNew ? 'Procedure added' : 'Fee updated');
     setEditing(null);
   };
@@ -54,7 +59,7 @@ export default function FeeMaster() {
   return (
     <Screen maxWidth={900}>
       <Row style={{ justifyContent: 'space-between' }} wrap>
-        <T variant="muted">{canEdit ? 'Tap a procedure to change its fee.' : 'Read-only. Admins and HODs can change fees.'}</T>
+        <T variant="muted">{canEdit ? me.role === 'admin' ? 'Tap a procedure to edit or delete it.' : 'Tap a procedure to change its fee.' : 'Read-only. Admins and HODs can change fees.'}</T>
         {canEdit && <Button small icon="add" title="Add procedure" onPress={startNew} />}
       </Row>
       <SearchBox value={q} onChangeText={setQ} placeholder="Search procedure or code" />
@@ -108,7 +113,18 @@ export default function FeeMaster() {
               <Chip label="Charged per tooth" selected={!!editing.perTooth} onPress={() => setEditing({ ...editing, perTooth: !editing.perTooth })} />
             </Row>
             <CustomFields form="procedure" value={editing.custom} onChange={(custom) => setEditing({ ...editing, custom })} />
-            <Button title="Save" icon="checkmark" onPress={save} />
+            <Row gap={10} style={{ justifyContent: 'flex-end' }}>
+              {!isNew && me.role === 'admin' && (
+                <Button
+                  variant="danger"
+                  title="Delete"
+                  onPress={async () => {
+                    if (await confirmDelete('procedures', editing.code, editing.name)) setEditing(null);
+                  }}
+                />
+              )}
+              <Button title="Save" icon="checkmark" onPress={save} />
+            </Row>
           </>
         )}
       </Sheet>
