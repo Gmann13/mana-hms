@@ -2,7 +2,7 @@
 
 A prototype for staff and students. Built with Expo (React Native) and TypeScript, so one codebase runs on Android, iOS, tablets and the web.
 
-The MVP has **no backend**. All data is demo data stored on the device. **More → Reset demo data** restores it.
+The MVP has **no backend**. All data is demo data stored on the device. **More → Reset demo data** restores it (admins only).
 
 ## Run it
 

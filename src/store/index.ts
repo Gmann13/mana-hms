@@ -117,7 +117,8 @@ interface State extends Seed {
   /** Record that the signed-in user opened, printed or downloaded something. */
   logAccess: (e: AccessInput) => void;
 
-  resetDemo: () => void;
+  /** Admin only: replace all records with fresh demo data. */
+  resetDemo: (comment: string) => void;
   showToast: (text: string) => void;
 }
 
@@ -568,13 +569,14 @@ export const useStore = create<State>()(
           rawSet({ accessLog: [entry, ...log].slice(0, MAX_LOG) });
         },
 
-        // Any user can reset the demo, so both logs and the admin's masters survive it.
-        resetDemo: () => {
+        // Both logs and the admin's masters survive a reset.
+        resetDemo: (comment) => {
+          if (me()?.role !== 'admin') return;
           rawSet((s) => {
             const seed = buildSeed();
             return { ...seed, users: withAllDepartments(seed.users, s.departments), accessLog: s.accessLog, trash: [] };
           });
-          if (me()) note({ action: 'update', key: 'system', kind: 'App', recordId: 'demo', label: 'Demo data reset', comment: undefined });
+          if (me()) note({ action: 'update', key: 'system', kind: 'App', recordId: 'demo', label: 'Demo data reset', comment });
         },
 
         showToast: (text) => rawSet({ toast: { text, key: Date.now() } }),

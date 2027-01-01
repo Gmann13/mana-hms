@@ -2,6 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { Pressable, View } from 'react-native';
 
+import { askReason } from '@/components/pickers';
 import { Avatar, Badge, Button, Card, Row, Screen, Section, T, type IconName } from '@/components/ui';
 import { deptById, ROLE_LABEL } from '@/data/master';
 import { C } from '@/lib/theme';
@@ -41,15 +42,24 @@ export default function More() {
         </Row>
         <Row gap={10} wrap style={{ marginTop: 14 }}>
           <Button title="Switch user" icon="swap-horizontal" variant="secondary" onPress={() => { logout(); router.replace('/login'); }} />
-          <Button
-            title="Reset demo data"
-            icon="refresh"
-            variant="danger"
-            onPress={() => {
-              resetDemo();
-              showToast('Demo data reset');
-            }}
-          />
+          {me.role === 'admin' && (
+            <Button
+              title="Reset demo data"
+              icon="refresh"
+              variant="danger"
+              onPress={async () => {
+                const comment = await askReason({
+                  title: 'Reset demo data?',
+                  text: 'This replaces every record with the demo data and empties Deleted records. It can’t be undone. Masters and both logs are kept.',
+                  action: 'Reset',
+                  danger: true,
+                });
+                if (!comment) return;
+                resetDemo(comment);
+                showToast('Demo data reset');
+              }}
+            />
+          )}
         </Row>
       </Card>
 
