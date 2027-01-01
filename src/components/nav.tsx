@@ -29,6 +29,7 @@ const ITEMS: (Item & { sidebarOnly?: boolean })[] = [
 
 /** Admin section of the sidebar (HODs get read access to inventory and campaigns). */
 const ADMIN_ITEMS: (Item & { roles: string[] })[] = [
+  { href: '/admin/settings', label: 'Admin settings', icon: 'settings-outline', iconOn: 'settings', roles: ['admin'] },
   { href: '/admin/users', label: 'Accounts', icon: 'people-circle-outline', iconOn: 'people-circle', roles: ['admin'] },
   { href: '/admin/inventory', label: 'Inventory', icon: 'cube-outline', iconOn: 'cube', roles: ['admin', 'hod'] },
   { href: '/admin/campaigns', label: 'Campaigns', icon: 'megaphone-outline', iconOn: 'megaphone', roles: ['admin', 'hod'] },
@@ -45,7 +46,8 @@ function useInboxCount() {
   return useStore((s) => (me ? s.visits.filter((v) => needsMyAction(me, v)).length : 0));
 }
 
-const isActive = (path: string, href: string) => path === href || path.startsWith(href + '/');
+const isActive = (path: string, href: string) =>
+  path === href || path.startsWith(href + '/') || (href === '/admin/settings' && path.startsWith('/admin/reports/'));
 
 export function BottomNav() {
   const path = usePathname();

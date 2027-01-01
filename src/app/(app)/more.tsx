@@ -13,6 +13,7 @@ const TOOLS: { title: string; icon: IconName; text: string; href: string; roles?
   { title: 'Billing', icon: 'wallet', text: 'Dues, payments and receipts', href: '/billing' },
   { title: 'Fee master', icon: 'pricetags', text: 'Procedure price list', href: '/billing/fees' },
   { title: 'Prescription templates', icon: 'medkit', text: 'Saved prescriptions per department', href: '/rx-templates' },
+  { title: 'Admin settings', icon: 'settings', text: 'Download reports and manage the app', href: '/admin/settings', roles: ['admin'] },
   { title: 'Accounts', icon: 'people-circle', text: 'Logins for students and staff', href: '/admin/users', roles: ['admin'] },
   { title: 'Inventory', icon: 'cube', text: 'Medicines, consumables, instruments', href: '/admin/inventory', roles: ['admin', 'hod'] },
   { title: 'Campaigns', icon: 'megaphone', text: 'Camps, screenings, recalls', href: '/admin/campaigns', roles: ['admin', 'hod'] },
