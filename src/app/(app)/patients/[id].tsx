@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react';
 import { Image, Pressable, ScrollView, View } from 'react-native';
 
 import { NotYourPatient } from '@/components/access';
+import { CustomDetails } from '@/components/customFields';
 import { AppointmentRow } from '@/components/appointments';
 import { VisitCard } from '@/components/domain';
 import { Sheet } from '@/components/pickers';
@@ -254,7 +255,12 @@ export default function PatientFile() {
         </View>
       )}
       {tab === 'vitals' && <VitalsTable visits={data.visits} />}
-      {tab === 'details' && <Details patient={patient} />}
+      {tab === 'details' && (
+        <>
+          <Details patient={patient} />
+          <CustomDetails form="patient" value={patient.custom} />
+        </>
+      )}
     </View>
   );
 

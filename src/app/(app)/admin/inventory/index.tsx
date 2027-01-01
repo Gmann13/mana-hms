@@ -8,17 +8,18 @@ import { Badge, Button, Card, Chip, Empty, Row, Screen, SearchBox, Stat, T } fro
 import type { InventoryItem, ItemCategory } from '@/data/types';
 import { fmtDate, fmtMoney } from '@/lib/format';
 import { isExpired, isExpiring, isLow, locationName } from '@/lib/inventory';
+import { useOptions } from '@/lib/masters';
 import { C } from '@/lib/theme';
 import { useMe, useStore } from '@/store';
 
 type Filter = 'all' | 'low' | 'expiring' | ItemCategory;
-const CATS: ItemCategory[] = ['Medicine', 'Consumable', 'Instrument', 'Equipment'];
 
 export default function Inventory() {
   const me = useMe()!;
   const items = useStore((s) => s.inventory);
   const [q, setQ] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
+  const categories = useOptions('itemCategory', [...new Set(items.map((i) => i.category))]);
   const [adding, setAdding] = useState<Omit<InventoryItem, 'id'> | null>(null);
   const canEdit = me.role === 'admin';
 
@@ -54,8 +55,8 @@ export default function Inventory() {
           <Chip label="All" selected={filter === 'all'} onPress={() => setFilter('all')} />
           <Chip label={`Low stock (${stats.low})`} selected={filter === 'low'} onPress={() => setFilter('low')} />
           <Chip label={`Expiring (${stats.expiring})`} selected={filter === 'expiring'} onPress={() => setFilter('expiring')} />
-          {CATS.map((c) => (
-            <Chip key={c} label={c} selected={filter === c} onPress={() => setFilter(c)} />
+          {categories.map((c) => (
+            <Chip key={c.value} label={c.label} selected={filter === c.value} onPress={() => setFilter(c.value)} />
           ))}
         </Row>
         {canEdit && <Button small icon="add" title="Add item" onPress={() => setAdding(emptyItem())} />}

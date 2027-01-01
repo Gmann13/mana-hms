@@ -4,15 +4,15 @@ import { useState } from 'react';
 import { Image, Platform, View } from 'react-native';
 
 import { BlockedForm } from '@/components/access';
+import { CustomFields } from '@/components/customFields';
 import { goBack } from '@/components/nav';
 import { Button, Card, ChipSelect, Empty, FooterBar, Input, Row, Screen, Section, T } from '@/components/ui';
-import type { AttachmentType } from '@/data/types';
+import type { AttachmentType, CustomValues } from '@/data/types';
 import { canSeePatient } from '@/lib/access';
 import { isImage, pickDocument, pickImage, takePhoto, type PickedFile } from '@/lib/files';
+import { cleanCustom, useDefaultOption, useFormSetup, useOptions } from '@/lib/masters';
 import { C } from '@/lib/theme';
 import { useMe, useStore } from '@/store';
-
-const TYPES: AttachmentType[] = ['X-ray', 'Report', 'Photo', 'Case paper', 'Consent', 'Other'];
 
 export default function UploadFile() {
   const params = useLocalSearchParams<{ patientId: string; type?: AttachmentType; visitId?: string }>();
@@ -20,7 +20,11 @@ export default function UploadFile() {
   const patient = useStore((s) => s.patients.find((p) => p.id === params.patientId));
   const addAttachment = useStore((s) => s.addAttachment);
   const showToast = useStore((s) => s.showToast);
-  const [type, setType] = useState<AttachmentType>(params.type ?? 'X-ray');
+  const setup = useFormSetup('attachment');
+  const firstType = useDefaultOption('attachmentType', 'X-ray');
+  const [type, setType] = useState<AttachmentType>(params.type ?? firstType);
+  const types = useOptions('attachmentType', type);
+  const [custom, setCustom] = useState<CustomValues>({});
   const [file, setFile] = useState<PickedFile | null>(null);
   const [name, setName] = useState('');
   const [error, setError] = useState('');
@@ -43,7 +47,9 @@ export default function UploadFile() {
 
   const save = () => {
     if (!file) return setError('Choose a file first');
-    addAttachment({ patientId: patient.id, visitId: params.visitId, type, name: name.trim() || file.name, uri: file.uri, mimeType: file.mimeType });
+    const [missing] = setup.check({ name }, custom);
+    if (missing) return setError(missing);
+    addAttachment({ patientId: patient.id, visitId: params.visitId, type, name: name.trim() || file.name, uri: file.uri, mimeType: file.mimeType, custom: cleanCustom(custom) });
     showToast(`${type} added to ${patient.name}'s file`);
     goBack(`/patients/${patient.id}`);
   };
@@ -67,8 +73,9 @@ export default function UploadFile() {
         </View>
       )}
       <Section title="What is it?">
-        <ChipSelect value={type} onChange={setType} options={TYPES.map((t) => ({ value: t, label: t }))} />
-        <Input label="Title" value={name} onChangeText={setName} placeholder="e.g. OPG – pre-treatment" />
+        <ChipSelect value={type} onChange={setType} options={types} />
+        {setup.on('name') && <Input label="Title" required={setup.req('name')} value={name} onChangeText={setName} placeholder="e.g. OPG – pre-treatment" />}
+        <CustomFields form="attachment" value={custom} onChange={setCustom} />
       </Section>
       <Section title="File">
         <Row wrap gap={10}>

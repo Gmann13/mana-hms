@@ -2,11 +2,12 @@ import { Ionicons } from '@expo/vector-icons';
 import { useMemo, useState } from 'react';
 import { Pressable, View } from 'react-native';
 
+import { CustomFields } from '@/components/customFields';
 import { Sheet } from '@/components/pickers';
 import { Button, Chip, ChipSelect, FieldRow, Input, Row, Screen, SearchBox, Section, T } from '@/components/ui';
-import { DEPARTMENTS } from '@/data/master';
 import type { DepartmentId, Procedure } from '@/data/types';
 import { fmtMoney } from '@/lib/format';
+import { cleanCustom, useDepartmentOptions, useFormSetup } from '@/lib/masters';
 import { C } from '@/lib/theme';
 import { useMe, useStore } from '@/store';
 
@@ -17,17 +18,21 @@ export default function FeeMaster() {
   const saveProcedure = useStore((s) => s.saveProcedure);
   const showToast = useStore((s) => s.showToast);
   const canEdit = me.role === 'admin' || me.role === 'hod';
+  const setup = useFormSetup('procedure');
+  const allDepartments = useStore((s) => s.departments);
   const [q, setQ] = useState('');
   const [editing, setEditing] = useState<Procedure | null>(null);
   const [isNew, setIsNew] = useState(false);
 
   const groups = useMemo(() => {
     const t = q.trim().toLowerCase();
-    return DEPARTMENTS.map((d) => ({
+    return allDepartments.map((d) => ({
       d,
       items: procedures.filter((p) => p.departmentId === d.id && (!t || p.name.toLowerCase().includes(t) || p.code.toLowerCase().includes(t))),
     })).filter((g) => g.items.length);
-  }, [procedures, q]);
+  }, [procedures, allDepartments, q]);
+
+  const departments = useDepartmentOptions(editing?.departmentId);
 
   const startNew = () => {
     setIsNew(true);
@@ -39,7 +44,9 @@ export default function FeeMaster() {
     const code = editing.code.trim().toUpperCase();
     if (!code || !editing.name.trim() || editing.fee <= 0) return showToast('Code, name and a fee are required');
     if (isNew && procedures.some((p) => p.code === code)) return showToast(`Code ${code} already exists`);
-    saveProcedure({ ...editing, code, name: editing.name.trim() });
+    const [missing] = setup.check({}, editing.custom);
+    if (missing) return showToast(missing);
+    saveProcedure({ ...editing, code, name: editing.name.trim(), custom: cleanCustom(editing.custom) });
     showToast(isNew ? 'Procedure added' : 'Fee updated');
     setEditing(null);
   };
@@ -95,11 +102,12 @@ export default function FeeMaster() {
               label="Department"
               value={editing.departmentId}
               onChange={(v: DepartmentId) => setEditing({ ...editing, departmentId: v })}
-              options={DEPARTMENTS.map((d) => ({ value: d.id, label: d.short }))}
+              options={departments}
             />
             <Row gap={6}>
               <Chip label="Charged per tooth" selected={!!editing.perTooth} onPress={() => setEditing({ ...editing, perTooth: !editing.perTooth })} />
             </Row>
+            <CustomFields form="procedure" value={editing.custom} onChange={(custom) => setEditing({ ...editing, custom })} />
             <Button title="Save" icon="checkmark" onPress={save} />
           </>
         )}

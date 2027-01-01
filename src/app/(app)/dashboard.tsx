@@ -6,7 +6,6 @@ import { AppointmentRow } from '@/components/appointments';
 import { VisitCard } from '@/components/domain';
 import { goSection } from '@/components/nav';
 import { Button, Card, Columns, Empty, Row, Screen, Section, Stat, T } from '@/components/ui';
-import { DEPARTMENTS } from '@/data/master';
 import { useVisibleIds } from '@/lib/access';
 import { isExpired, isExpiring, isLow } from '@/lib/inventory';
 import { dayKey, fmtDate, fmtMoney, isToday } from '@/lib/format';
@@ -25,6 +24,7 @@ export default function Dashboard() {
   const allVisits = useStore((s) => s.visits);
   const appointments = useStore((s) => s.appointments);
   const payments = useStore((s) => s.payments);
+  const departments = useStore((s) => s.departments);
   const visible = useVisibleIds();
   const inventory = useStore((s) => s.inventory);
   const campaigns = useStore((s) => s.campaigns);
@@ -37,7 +37,7 @@ export default function Dashboard() {
     const mine = allVisits
       .filter((v) => (me.role === 'admin' ? v.status !== 'approved' : needsMyAction(me, v)))
       .sort((a, b) => b.date.localeCompare(a.date));
-    const byDept = DEPARTMENTS.map((dep) => ({ dep, n: todayVisits.filter((v) => v.departmentId === dep.id).length })).filter((x) => x.n > 0);
+    const byDept = departments.map((dep) => ({ dep, n: todayVisits.filter((v) => v.departmentId === dep.id).length })).filter((x) => x.n > 0);
     const today = dayKey(new Date());
     const appts = appointments
       .filter((a) => a.date === today && visible.has(a.patientId) && (me.role !== 'intern' || a.clinicianId === me.id || !a.clinicianId))
@@ -53,7 +53,7 @@ export default function Dashboard() {
       pendingAppts: appts.filter((a) => a.status === 'scheduled' || a.status === 'checked_in').length,
       recent: [...visits].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 5),
     };
-  }, [allVisits, patients, appointments, payments, visible, me]);
+  }, [allVisits, patients, appointments, payments, visible, me, departments]);
 
   const firstName = me.name.replace(/^Dr\.\s*/, '').split(' ')[0];
   const actionLabel =

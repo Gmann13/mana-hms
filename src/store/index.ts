@@ -8,7 +8,7 @@ import { useSyncExternalStore } from 'react';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 
-import { DEPARTMENTS, setUserRegistry } from '@/data/master';
+import { defaultMasters, DEPARTMENTS, setDepartmentRegistry, setUserRegistry } from '@/data/master';
 import { buildSeed } from '@/data/seed';
 import type {
   AccessEntry,
@@ -17,7 +17,9 @@ import type {
   Attachment,
   Campaign,
   Consent,
+  Department,
   InventoryItem,
+  Masters,
   Message,
   Patient,
   Payment,
@@ -42,6 +44,8 @@ export type NewPayment = Omit<Payment, 'id' | 'receiptNo' | 'at' | 'receivedBy'>
 type Seed = ReturnType<typeof buildSeed>;
 
 interface State extends Seed {
+  masters: Masters;
+  departments: Department[];
   userId?: string;
   toast?: { text: string; key: number };
 
@@ -90,6 +94,11 @@ interface State extends Seed {
   retryMessage: (id: string) => void;
   saveSmsTemplate: (t: SmsTemplate) => void;
 
+  /** Admin only: change lists, field rules or added fields. */
+  updateMasters: (fn: (m: Masters) => Masters) => void;
+  /** Admin only: add a department (no id) or change one. */
+  saveDepartment: (d: Omit<Department, 'id'> & { id?: string }) => void;
+
   /** Record that the signed-in user opened, printed or downloaded something. */
   logAccess: (e: AccessInput) => void;
 
@@ -101,6 +110,10 @@ const now = () => new Date().toISOString();
 
 /** Keeps the log within browser storage limits; the oldest entries drop off first. */
 const MAX_LOG = 5000;
+
+/** Interns and admins work across every department. */
+const withAllDepartments = (users: User[], departments: Department[]) =>
+  users.map((u) => (u.role === 'intern' || u.role === 'admin' ? { ...u, departments: departments.map((d) => d.id) } : u));
 
 /** Next id like V00042 for a list whose ids share a one-letter prefix. */
 const nextId = (prefix: string, ids: string[], width = 5) =>
@@ -130,6 +143,8 @@ export const useStore = create<State>()(
 
       return {
         ...buildSeed(),
+        masters: defaultMasters(),
+        departments: DEPARTMENTS,
 
         login: (userId) => set({ userId }),
         logout: () => set({ userId: undefined }),
@@ -314,7 +329,7 @@ export const useStore = create<State>()(
             role: 'intern',
             title: 'Intern',
             batch,
-            departments: DEPARTMENTS.map((d) => d.id),
+            departments: get().departments.map((d) => d.id),
             active: true,
             createdAt: now(),
           }));
@@ -362,6 +377,20 @@ export const useStore = create<State>()(
         },
         saveSmsTemplate: (t) => set((s) => ({ smsTemplates: s.smsTemplates.map((x) => (x.id === t.id ? t : x)) })),
 
+        updateMasters: (fn) => {
+          if (me()?.role === 'admin') set((s) => ({ masters: fn(s.masters) }));
+        },
+        saveDepartment: (d) => {
+          if (me()?.role !== 'admin') return;
+          const id = d.id ?? 'd-' + Date.now().toString(36);
+          const saved: Department = { ...d, id };
+          set((s) =>
+            d.id
+              ? { departments: s.departments.map((x) => (x.id === id ? saved : x)) }
+              : { departments: [...s.departments, saved], users: withAllDepartments(s.users, [...s.departments, saved]) },
+          );
+        },
+
         logAccess: (e) => {
           const u = userById(get().userId);
           if (!u) return;
@@ -375,8 +404,12 @@ export const useStore = create<State>()(
           set({ accessLog: [entry, ...log].slice(0, MAX_LOG) });
         },
 
-        // Any user can reset the demo, so the access log survives it.
-        resetDemo: () => set((s) => ({ ...buildSeed(), accessLog: s.accessLog })),
+        // Any user can reset the demo, so the access log and the admin's masters survive it.
+        resetDemo: () =>
+          set((s) => {
+            const seed = buildSeed();
+            return { ...seed, users: withAllDepartments(seed.users, s.departments), accessLog: s.accessLog };
+          }),
 
         showToast: (text) => set({ toast: { text, key: Date.now() } }),
       };
@@ -393,7 +426,13 @@ export const useStore = create<State>()(
       // Data saved by an older version of the prototype is replaced with fresh demo data.
       migrate: (persisted) => {
         const old = persisted as Partial<State> | undefined;
-        return { ...buildSeed(), userId: old?.userId, accessLog: old?.accessLog ?? [] } as unknown as State;
+        return {
+          ...buildSeed(),
+          userId: old?.userId,
+          accessLog: old?.accessLog ?? [],
+          masters: old?.masters ?? defaultMasters(),
+          departments: old?.departments ?? DEPARTMENTS,
+        } as unknown as State;
       },
     },
   ),
@@ -405,9 +444,11 @@ export function useMe(): User | undefined {
   return users.find((u) => u.id === id && u.active);
 }
 
-// Keep the plain userById() lookup (used for names everywhere) in step with the store.
+// Keep the plain userById() and deptById() lookups (used for names everywhere) in step with the store.
 setUserRegistry(useStore.getState().users);
+setDepartmentRegistry(useStore.getState().departments);
 useStore.subscribe((s, prev) => {
+  if (s.departments !== prev.departments) setDepartmentRegistry(s.departments);
   if (s.users !== prev.users) setUserRegistry(s.users);
 });
 

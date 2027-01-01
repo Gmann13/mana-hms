@@ -4,13 +4,15 @@ import { Pressable, View } from 'react-native';
 
 import { BlockedForm } from '@/components/access';
 import { fmtSlot } from '@/components/appointments';
+import { CustomSection } from '@/components/customFields';
 import { goBack } from '@/components/nav';
 import { DateField, PatientPicker } from '@/components/pickers';
 import { Avatar, Button, Card, ChipSelect, Empty, FooterBar, Input, Row, Screen, Section, T } from '@/components/ui';
-import { DEPARTMENTS, deptById, TIME_SLOTS } from '@/data/master';
-import type { DepartmentId, Patient } from '@/data/types';
+import { deptById } from '@/data/master';
+import type { CustomValues, DepartmentId, Patient } from '@/data/types';
 import { canSeePatient } from '@/lib/access';
 import { dayKey, fmtDate } from '@/lib/format';
+import { cleanCustom, useDepartmentOptions, useFormSetup, useOptions } from '@/lib/masters';
 import { C } from '@/lib/theme';
 import { useMe, useStore } from '@/store';
 
@@ -48,6 +50,10 @@ export default function BookAppointment() {
   );
   const [notes, setNotes] = useState(existing?.notes ?? '');
   const [error, setError] = useState('');
+  const setup = useFormSetup('appointment');
+  const [custom, setCustom] = useState<CustomValues>({});
+  const departments = useDepartmentOptions(dept);
+  const slots = useOptions('timeSlots', existing?.time).map((o) => o.value).sort();
 
   if (params.reschedule && !existing) return <Empty title="Appointment not found" />;
   if (patient && !canSeePatient(me, patient)) return <BlockedForm patient={patient} form="Appointment" />;
@@ -61,6 +67,10 @@ export default function BookAppointment() {
     if (!date) return setError('Choose a date');
     if (!time) return setError('Choose a time slot');
     if (!existing && !purpose.trim()) return setError('Enter the purpose of the visit');
+    if (!existing) {
+      const [missing] = setup.check({ clinicianId, notes }, custom);
+      if (missing) return setError(missing);
+    }
     if (existing) {
       st.rescheduleAppointment(existing.id, date, time);
       st.showToast(`Moved to ${fmtDate(date)}, ${fmtSlot(time)}`);
@@ -75,6 +85,7 @@ export default function BookAppointment() {
         notes: notes.trim() || undefined,
         fromVisitId: fromVisit?.id,
         planItem: plan && params.item !== undefined ? { planId: plan.id, index: Number(params.item) } : undefined,
+        custom: cleanCustom(custom),
       });
       st.showToast(`Booked ${patient.name} · ${fmtDate(date)}, ${fmtSlot(time)}`);
     }
@@ -121,7 +132,7 @@ export default function BookAppointment() {
           </T>
         ) : (
           <>
-            <ChipSelect label="Department" required value={dept} onChange={(d) => { setDept(d); setTime(undefined); }} options={DEPARTMENTS.map((d) => ({ value: d.id, label: d.short }))} />
+            <ChipSelect label="Department" required value={dept} onChange={(d) => { setDept(d); setTime(undefined); }} options={departments} />
             <Input label="Purpose" required value={purpose} onChangeText={setPurpose} placeholder="e.g. RCT – 2nd sitting wrt 46" />
           </>
         )}
@@ -133,7 +144,7 @@ export default function BookAppointment() {
           Time slot <T style={{ color: C.danger }}>*</T>
         </T>
         <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
-          {TIME_SLOTS.map((t) => {
+          {slots.map((t) => {
             const n = booked.filter((a) => a.time === t).length;
             const past = date === today && t < nowHHMM;
             const sel = t === time;
@@ -163,18 +174,24 @@ export default function BookAppointment() {
         <T variant="small">Counts show bookings already in {deptById(dept).short} for this slot.</T>
       </Section>
 
-      {!existing && (
+      {!existing && (setup.on('clinicianId') || setup.on('notes')) && (
         <Section title="Clinician & notes">
-          <ChipSelect
-            label="Seen by"
-            value={clinicianId}
-            onChange={setClinicianId}
-            options={clinicians.map((u) => ({ value: u.id, label: `${u.name}${u.role === 'pg' ? ' (PG)' : ''}` }))}
-          />
-          <T variant="small">The intern you choose is attached to this patient and will see them in My patients.</T>
-          <Input label="Notes" value={notes} onChangeText={setNotes} placeholder="optional" />
+          {setup.on('clinicianId') && (
+            <>
+              <ChipSelect
+                label="Seen by"
+                required={setup.req('clinicianId')}
+                value={clinicianId}
+                onChange={setClinicianId}
+                options={clinicians.map((u) => ({ value: u.id, label: `${u.name}${u.role === 'pg' ? ' (PG)' : ''}` }))}
+              />
+              <T variant="small">The intern you choose is attached to this patient and will see them in My patients.</T>
+            </>
+          )}
+          {setup.on('notes') && <Input label="Notes" required={setup.req('notes')} value={notes} onChangeText={setNotes} />}
         </Section>
       )}
+      {!existing && <CustomSection form="appointment" value={custom} onChange={setCustom} />}
 
       {fromVisit && (
         <Card style={{ backgroundColor: C.primarySoft, borderColor: '#BFE3DC' }}>

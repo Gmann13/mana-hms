@@ -1,3 +1,4 @@
+import { CustomSection } from '@/components/customFields';
 import { goBack } from '@/components/nav';
 import { Ionicons } from '@expo/vector-icons';
 import { router, useLocalSearchParams } from 'expo-router';
@@ -5,9 +6,9 @@ import { useState } from 'react';
 import { Pressable, View } from 'react-native';
 
 import { Button, ChipSelect, Columns, FieldRow, FooterBar, Input, Row, Screen, Section, T } from '@/components/ui';
-import { DEPARTMENTS, MEDICAL_CONDITIONS } from '@/data/master';
-import type { DepartmentId, Gender } from '@/data/types';
+import type { CustomValues, DepartmentId, Gender } from '@/data/types';
 import { ageFromDob, makePatientId, parseDMY } from '@/lib/format';
+import { cleanCustom, useDefaultOption, useDepartmentOptions, useFormSetup, useOptions } from '@/lib/masters';
 import { C } from '@/lib/theme';
 import { useStore } from '@/store';
 
@@ -20,6 +21,19 @@ export default function NewPatient() {
   const campaigns = useStore((s) => s.campaigns);
   const liveCampaigns = campaigns.filter((c) => c.status === 'active' || c.status === 'scheduled');
 
+  const setup = useFormSetup('patient');
+  const genders = useOptions('gender');
+  const bloodGroups = useOptions('bloodGroup');
+  const conditions = useOptions('medicalConditions');
+  const sources = useOptions('source');
+  const languages = useOptions('language');
+  const contacts = useOptions('contactPreference');
+  const departments = useDepartmentOptions();
+  const firstLanguage = useDefaultOption('language', 'English');
+  const firstContact = useDefaultOption('contactPreference', 'SMS');
+  const firstSource = useDefaultOption('source', 'walk-in');
+  const [custom, setCustom] = useState<CustomValues>({});
+
   const [f, setF] = useState({
     name: '',
     mobile: '',
@@ -29,14 +43,14 @@ export default function NewPatient() {
     gender: undefined as Gender | undefined,
     bloodGroup: undefined as string | undefined,
     address: '',
-    departmentId: 'opd' as DepartmentId,
+    departmentId: (departments.find((d) => d.value === 'opd') ?? departments[0]).value as DepartmentId,
     medicalConditions: [] as string[],
     allergies: '',
     currentMedications: '',
-    preferredLanguage: 'English',
-    contactPreference: 'SMS' as 'SMS' | 'WhatsApp' | 'Call',
+    preferredLanguage: firstLanguage,
+    contactPreference: firstContact,
     consentGiven: false,
-    source: 'walk-in',
+    source: firstSource,
   });
   const [errors, setErrors] = useState<string[]>([]);
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((x) => ({ ...x, [k]: v }));
@@ -52,6 +66,7 @@ export default function NewPatient() {
     if (!dobIso && !(age > 0 && age < 120)) e.push('Enter date of birth or age');
     if (!f.gender) e.push('Select gender');
     if (!f.consentGiven) e.push('Patient consent is required');
+    e.push(...setup.check(f, custom));
     setErrors(e);
     if (e.length) return;
 
@@ -68,11 +83,12 @@ export default function NewPatient() {
       medicalConditions: f.medicalConditions,
       allergies: f.allergies.trim() || undefined,
       currentMedications: f.currentMedications.trim() || undefined,
-      preferredLanguage: f.preferredLanguage,
-      contactPreference: f.contactPreference,
+      preferredLanguage: setup.on('preferredLanguage') ? f.preferredLanguage : undefined,
+      contactPreference: setup.on('contactPreference') ? f.contactPreference : undefined,
       consentGiven: true,
       consentAt: new Date().toISOString(),
-      source: f.source,
+      source: setup.on('source') ? f.source : undefined,
+      custom: cleanCustom(custom),
     });
     showToast(`Registered ${p.name} · ID ${p.id}`);
     if (params.returnTo === 'appointment') {
@@ -118,7 +134,9 @@ export default function NewPatient() {
               keyboardType="phone-pad"
               placeholder="10-digit number"
             />
-            <Input label="Email" value={f.email} onChangeText={(t) => set('email', t)} keyboardType="email-address" autoCapitalize="none" placeholder="optional" />
+            {setup.on('email') && (
+              <Input label="Email" required={setup.req('email')} value={f.email} onChangeText={(t) => set('email', t)} keyboardType="email-address" autoCapitalize="none" />
+            )}
           </FieldRow>
           <FieldRow>
             <Input label="Date of birth" value={f.dob} onChangeText={(t) => set('dob', t)} placeholder="DD/MM/YYYY" hint={dobIso ? `Age ${age} years` : undefined} />
@@ -137,59 +155,60 @@ export default function NewPatient() {
             required
             value={f.gender}
             onChange={(v) => set('gender', v)}
-            options={(['Male', 'Female', 'Other'] as const).map((g) => ({ value: g, label: g }))}
+            options={genders}
           />
-          <ChipSelect
-            label="Blood group"
-            value={f.bloodGroup}
-            onChange={(v) => set('bloodGroup', v)}
-            options={['A+', 'A-', 'B+', 'B-', 'O+', 'O-', 'AB+', 'AB-'].map((g) => ({ value: g, label: g }))}
-          />
-          <Input label="Address" value={f.address} onChangeText={(t) => set('address', t)} multiline placeholder="optional" />
+          {setup.on('bloodGroup') && (
+            <ChipSelect label="Blood group" required={setup.req('bloodGroup')} value={f.bloodGroup} onChange={(v) => set('bloodGroup', v)} options={bloodGroups} />
+          )}
+          {setup.on('address') && <Input label="Address" required={setup.req('address')} value={f.address} onChangeText={(t) => set('address', t)} multiline />}
         </Section>
 
         <View style={{ gap: 14 }}>
-          <Section title="Medical details">
-            <ChipSelect
-              label="Medical history"
-              value={f.medicalConditions}
-              onChange={(v) => set('medicalConditions', v)}
-              options={MEDICAL_CONDITIONS.map((c) => ({ value: c, label: c }))}
-            />
-            <Input label="Allergies" value={f.allergies} onChangeText={(t) => set('allergies', t)} placeholder="e.g. Penicillin, latex" />
-            <Input label="Current medications" value={f.currentMedications} onChangeText={(t) => set('currentMedications', t)} placeholder="optional" />
-          </Section>
+          {(setup.on('medicalConditions') || setup.on('allergies') || setup.on('currentMedications')) && (
+            <Section title="Medical details">
+              {setup.on('medicalConditions') && (
+                <ChipSelect
+                  label="Medical history"
+                  required={setup.req('medicalConditions')}
+                  value={f.medicalConditions}
+                  onChange={(v) => set('medicalConditions', v)}
+                  options={conditions}
+                />
+              )}
+              {setup.on('allergies') && (
+                <Input label="Allergies" required={setup.req('allergies')} value={f.allergies} onChangeText={(t) => set('allergies', t)} placeholder="e.g. Penicillin, latex" />
+              )}
+              {setup.on('currentMedications') && (
+                <Input label="Current medications" required={setup.req('currentMedications')} value={f.currentMedications} onChangeText={(t) => set('currentMedications', t)} />
+              )}
+            </Section>
+          )}
 
           <Section title="Routing & preferences">
             <ChipSelect
               label="Department"
               value={f.departmentId}
               onChange={(v) => set('departmentId', v)}
-              options={DEPARTMENTS.map((d) => ({ value: d.id, label: d.short }))}
+              options={departments}
             />
-            <ChipSelect
-              label="Came from"
-              value={f.source}
-              onChange={(v) => set('source', v)}
-              options={[
-                { value: 'walk-in', label: 'Walk-in' },
-                { value: 'referral', label: 'Referral' },
-                ...liveCampaigns.map((c) => ({ value: c.id, label: c.name })),
-              ]}
-            />
-            <ChipSelect
-              label="Preferred language"
-              value={f.preferredLanguage}
-              onChange={(v) => set('preferredLanguage', v)}
-              options={['English', 'Hindi', 'Marathi'].map((l) => ({ value: l, label: l }))}
-            />
-            <ChipSelect
-              label="Contact by"
-              value={f.contactPreference}
-              onChange={(v) => set('contactPreference', v)}
-              options={(['SMS', 'WhatsApp', 'Call'] as const).map((l) => ({ value: l, label: l }))}
-            />
+            {setup.on('source') && (
+              <ChipSelect
+                label="Came from"
+                required={setup.req('source')}
+                value={f.source}
+                onChange={(v) => set('source', v)}
+                options={[...sources, ...liveCampaigns.map((c) => ({ value: c.id, label: c.name }))]}
+              />
+            )}
+            {setup.on('preferredLanguage') && (
+              <ChipSelect label="Preferred language" required={setup.req('preferredLanguage')} value={f.preferredLanguage} onChange={(v) => set('preferredLanguage', v)} options={languages} />
+            )}
+            {setup.on('contactPreference') && (
+              <ChipSelect label="Contact by" required={setup.req('contactPreference')} value={f.contactPreference} onChange={(v) => set('contactPreference', v)} options={contacts} />
+            )}
           </Section>
+
+          <CustomSection form="patient" value={custom} onChange={setCustom} />
 
           <Pressable
             onPress={() => set('consentGiven', !f.consentGiven)}

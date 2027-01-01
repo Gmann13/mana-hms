@@ -2,10 +2,12 @@ import { Ionicons } from '@expo/vector-icons';
 import { useState } from 'react';
 import { Pressable, TextInput, View } from 'react-native';
 
+import { CustomFields } from '@/components/customFields';
 import { Sheet } from '@/components/pickers';
 import { Badge, Button, Card, Chip, ChipSelect, Input, Row, Screen, T } from '@/components/ui';
-import { COMMON_MEDICINES, DEPARTMENTS, deptById } from '@/data/master';
+import { deptById } from '@/data/master';
 import type { Medicine, RxTemplate } from '@/data/types';
+import { cleanCustom, useDepartmentOptions, useFormSetup } from '@/lib/masters';
 import { C } from '@/lib/theme';
 import { useMe, useStore } from '@/store';
 
@@ -20,6 +22,9 @@ export default function RxTemplates() {
   const showToast = useStore((s) => s.showToast);
   const canEdit = me.role !== 'intern';
   const [draft, setDraft] = useState<Draft | null>(null);
+  const setup = useFormSetup('rxTemplate');
+  const quickMedicines = useStore((s) => s.masters.medicines);
+  const departments = useDepartmentOptions(draft?.departmentId);
 
   const updMed = (i: number, k: keyof Medicine, v: string) =>
     draft && setDraft({ ...draft, medicines: draft.medicines.map((m, j) => (j === i ? { ...m, [k]: v } : m)) });
@@ -28,7 +33,9 @@ export default function RxTemplates() {
     if (!draft) return;
     const medicines = draft.medicines.filter((m) => m.name.trim());
     if (!draft.name.trim() || !medicines.length) return showToast('Give the template a name and at least one medicine');
-    save({ ...draft, name: draft.name.trim(), medicines });
+    const [missing] = setup.check({ advice: draft.advice }, draft.custom);
+    if (missing) return showToast(missing);
+    save({ ...draft, name: draft.name.trim(), medicines, custom: cleanCustom(draft.custom) });
     showToast('Template saved');
     setDraft(null);
   };
@@ -60,10 +67,10 @@ export default function RxTemplates() {
         {draft && (
           <>
             <Input label="Name" required value={draft.name} onChangeText={(t) => setDraft({ ...draft, name: t })} placeholder="e.g. Post-extraction" />
-            <ChipSelect label="Department" value={draft.departmentId} onChange={(v) => setDraft({ ...draft, departmentId: v })} options={DEPARTMENTS.map((d) => ({ value: d.id, label: d.short }))} />
+            <ChipSelect label="Department" value={draft.departmentId} onChange={(v) => setDraft({ ...draft, departmentId: v })} options={departments} />
             <T variant="label">Medicines</T>
             <Row wrap gap={6}>
-              {COMMON_MEDICINES.map((m) => (
+              {quickMedicines.map((m) => (
                 <Chip key={m.name} icon="add" label={m.name} onPress={() => setDraft({ ...draft, medicines: [...draft.medicines, { ...m }] })} />
               ))}
               <Chip icon="add" label="Blank" onPress={() => setDraft({ ...draft, medicines: [...draft.medicines, { name: '', dose: '', frequency: '', duration: '' }] })} />
@@ -90,7 +97,8 @@ export default function RxTemplates() {
                 </Row>
               </View>
             ))}
-            <Input label="Advice" value={draft.advice ?? ''} onChangeText={(t) => setDraft({ ...draft, advice: t })} multiline />
+            {setup.on('advice') && <Input label="Advice" required={setup.req('advice')} value={draft.advice ?? ''} onChangeText={(t) => setDraft({ ...draft, advice: t })} multiline />}
+            <CustomFields form="rxTemplate" value={draft.custom} onChange={(custom) => setDraft({ ...draft, custom })} />
             <Row gap={10} style={{ justifyContent: 'flex-end' }}>
               {draft.id && (
                 <Button

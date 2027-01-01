@@ -3,6 +3,7 @@ import { useMemo, useState } from 'react';
 import { View } from 'react-native';
 
 import { PatientRow } from '@/components/domain';
+import { CustomLine } from '@/components/customFields';
 import { Sheet } from '@/components/pickers';
 import { Badge, Button, Card, Empty, Field, FieldRow, Row, Screen, Section, Stat, T } from '@/components/ui';
 import { deptById, userById } from '@/data/master';
@@ -69,6 +70,7 @@ export default function CampaignView() {
           {c.departmentId ? ` · ${deptById(c.departmentId).name}` : ''}
         </T>
         {c.notes && <T>{c.notes}</T>}
+        <CustomLine form="campaign" value={c.custom} />
         <T variant="small">Created by {userById(c.createdBy)?.name}</T>
         {isAdmin && (
           <Row gap={8} wrap style={{ justifyContent: 'flex-end' }}>

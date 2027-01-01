@@ -6,6 +6,7 @@ import type { Appointment, AppointmentStatus } from '@/data/types';
 import { fmtDate } from '@/lib/format';
 import { C } from '@/lib/theme';
 import { useMe, useStore } from '@/store';
+import { CustomLine } from '@/components/customFields';
 import { Badge, Button, Card, Row, T, type IconName } from './ui';
 
 export const APPT_STATUS: Record<AppointmentStatus, { label: string; fg: string; bg: string; icon: IconName }> = {
@@ -55,6 +56,7 @@ export function AppointmentRow({ a, compact, showDate }: { a: Appointment; compa
             {deptById(a.departmentId).short} · {a.purpose}
             {clinician && !compact ? ` · with ${clinician.name}` : ''}
           </T>
+          {!compact && <CustomLine form="appointment" value={a.custom} />}
         </View>
       </Row>
       {!compact && (open || a.visitId) && (

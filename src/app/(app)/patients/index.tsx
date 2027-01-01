@@ -4,15 +4,15 @@ import { FlatList, View } from 'react-native';
 
 import { PatientRow } from '@/components/domain';
 import { Button, Chip, Empty, Row, SearchBox, T } from '@/components/ui';
-import { DEPARTMENTS } from '@/data/master';
 import type { DepartmentId } from '@/data/types';
 import { C, useLayout } from '@/lib/theme';
 import { useVisiblePatients } from '@/lib/access';
-import { useMe } from '@/store';
+import { useMe, useStore } from '@/store';
 
 export default function Patients() {
   const patients = useVisiblePatients();
   const me = useMe()!;
+  const departments = useStore((s) => s.departments);
   const [q, setQ] = useState('');
   const [dept, setDept] = useState<DepartmentId | 'all'>('all');
   const { isPhone, twoCol } = useLayout();
@@ -36,7 +36,7 @@ export default function Patients() {
       <SearchBox value={q} onChangeText={setQ} placeholder="Search name, patient ID or mobile" />
       <Row wrap gap={6}>
         <Chip label="All" selected={dept === 'all'} onPress={() => setDept('all')} />
-        {DEPARTMENTS.map((d) => (
+        {departments.map((d) => (
           <Chip key={d.id} label={d.short} selected={dept === d.id} onPress={() => setDept(d.id)} />
         ))}
       </Row>

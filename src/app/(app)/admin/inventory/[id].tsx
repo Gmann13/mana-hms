@@ -3,13 +3,15 @@ import { Stack, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { View } from 'react-native';
 
+import { CustomDetails, CustomFields, CustomLine } from '@/components/customFields';
 import { ItemForm } from '@/components/inventory';
 import { Sheet } from '@/components/pickers';
 import { Badge, Button, Card, ChipSelect, Columns, Empty, Field, FieldRow, Input, Row, Screen, Section, T } from '@/components/ui';
-import { DEPARTMENTS, deptById, userById } from '@/data/master';
-import type { DepartmentId, StockMove } from '@/data/types';
+import { deptById, userById } from '@/data/master';
+import type { CustomValues, DepartmentId, StockMove } from '@/data/types';
 import { fmtDate, fmtDateTime, fmtMoney } from '@/lib/format';
 import { isExpired, isExpiring, isLow, locationName } from '@/lib/inventory';
+import { cleanCustom, useDepartmentOptions, useFormSetup } from '@/lib/masters';
 import { C } from '@/lib/theme';
 import { useMe, useStore } from '@/store';
 
@@ -24,6 +26,9 @@ export default function ItemDetail() {
   const [qty, setQty] = useState('');
   const [dept, setDept] = useState<DepartmentId>('oms');
   const [note, setNote] = useState('');
+  const setup = useFormSetup('stockMove');
+  const [custom, setCustom] = useState<CustomValues>({});
+  const departments = useDepartmentOptions(dept);
   const [editing, setEditing] = useState(false);
   const canEdit = me.role === 'admin';
 
@@ -34,10 +39,13 @@ export default function ItemDetail() {
   const submit = () => {
     if (!n) return showToast('Enter a quantity');
     if (type === 'out' && n > item.stock) return showToast(`Only ${item.stock} ${item.unit} in stock`);
-    moveStock({ itemId: item.id, type, qty: type === 'adjust' ? n : Math.abs(n), departmentId: type === 'out' ? dept : undefined, note: note.trim() || undefined });
+    const [missing] = setup.check({ note }, custom);
+    if (missing) return showToast(missing);
+    moveStock({ itemId: item.id, type, qty: type === 'adjust' ? n : Math.abs(n), departmentId: type === 'out' ? dept : undefined, note: note.trim() || undefined, custom: cleanCustom(custom) });
     showToast(type === 'in' ? `Received ${n} ${item.unit}` : type === 'out' ? `Issued ${n} ${item.unit} to ${deptById(dept).short}` : 'Stock adjusted');
     setQty('');
     setNote('');
+    setCustom({});
   };
 
   return (
@@ -83,8 +91,11 @@ export default function ItemDetail() {
               ]}
             />
             <Input label={type === 'adjust' ? 'Change (use − for loss/damage)' : `Quantity (${item.unit})`} value={qty} onChangeText={setQty} keyboardType="numbers-and-punctuation" />
-            {type === 'out' && <ChipSelect label="Department" value={dept} onChange={setDept} options={DEPARTMENTS.map((d) => ({ value: d.id, label: d.short }))} />}
-            <Input label="Note" value={note} onChangeText={setNote} placeholder={type === 'in' ? 'Invoice no. / supplier' : type === 'adjust' ? 'Reason (expired, damaged, count correction)' : 'Requested by'} />
+            {type === 'out' && <ChipSelect label="Department" value={dept} onChange={setDept} options={departments} />}
+            {setup.on('note') && (
+              <Input label="Note" required={setup.req('note')} value={note} onChangeText={setNote} placeholder={type === 'in' ? 'Invoice no. / supplier' : type === 'adjust' ? 'Reason (expired, damaged, count correction)' : 'Requested by'} />
+            )}
+            <CustomFields form="stockMove" value={custom} onChange={setCustom} />
             <Button icon="checkmark" title="Record" onPress={submit} />
           </Section>
         ) : (
@@ -93,6 +104,7 @@ export default function ItemDetail() {
           </Card>
         )}
       </Columns>
+      <CustomDetails form="item" value={item.custom} />
 
       <Section title={`History (${history.length})`}>
         {history.length === 0 && <T variant="muted">No movements yet.</T>}
@@ -111,6 +123,7 @@ export default function ItemDetail() {
               <T variant="small">
                 {fmtDateTime(m.at)} · {userById(m.by)?.name}
               </T>
+              <CustomLine form="stockMove" value={m.custom} />
             </View>
             <T style={{ fontWeight: '700' }}>
               {m.type === 'in' ? '+' : m.type === 'out' ? '−' : m.qty > 0 ? '+' : ''}

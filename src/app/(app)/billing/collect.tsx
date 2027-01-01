@@ -3,19 +3,19 @@ import { useState } from 'react';
 import { View } from 'react-native';
 
 import { BlockedForm } from '@/components/access';
+import { CustomFields } from '@/components/customFields';
 import { goBack } from '@/components/nav';
 import { PatientPicker } from '@/components/pickers';
 import { toothLabel } from '@/components/teeth';
 import { Button, ChipSelect, Columns, Divider, FieldRow, FooterBar, Input, Row, Screen, Section, T } from '@/components/ui';
 import { deptById } from '@/data/master';
-import type { Patient, PaymentMode } from '@/data/types';
+import type { CustomValues, Patient, PaymentMode } from '@/data/types';
 import { canSeePatient } from '@/lib/access';
 import { ledgerFor } from '@/lib/billing';
 import { fmtDate, fmtMoney } from '@/lib/format';
+import { cleanCustom, useDefaultOption, useFormSetup, useOptions } from '@/lib/masters';
 import { C } from '@/lib/theme';
 import { useMe, useStore } from '@/store';
-
-const MODES: PaymentMode[] = ['Cash', 'UPI', 'Card', 'Insurance'];
 
 export default function CollectPayment() {
   const { patientId } = useLocalSearchParams<{ patientId?: string }>();
@@ -26,7 +26,11 @@ export default function CollectPayment() {
   const [amount, setAmount] = useState(ledger?.due ? String(ledger.due) : '');
   const [concession, setConcession] = useState('');
   const [reason, setReason] = useState('');
-  const [mode, setMode] = useState<PaymentMode>('Cash');
+  const setup = useFormSetup('payment');
+  const modes = useOptions('paymentMode');
+  const firstMode = useDefaultOption('paymentMode', 'Cash');
+  const [custom, setCustom] = useState<CustomValues>({});
+  const [mode, setMode] = useState<PaymentMode>(firstMode);
   const [reference, setReference] = useState('');
   const [error, setError] = useState('');
 
@@ -41,6 +45,8 @@ export default function CollectPayment() {
     if (conc > 0 && !reason.trim()) return setError('Give a reason for the concession');
     if (amt + conc > ledger.due && ledger.due > 0) return setError(`Amount plus concession is more than the due of ${fmtMoney(ledger.due)}`);
     if ((mode === 'UPI' || mode === 'Card') && !reference.trim()) return setError(`Enter the ${mode} transaction reference`);
+    const [missing] = setup.check({}, custom);
+    if (missing) return setError(missing);
     const pay = st.addPayment({
       patientId: patient.id,
       amount: amt,
@@ -48,6 +54,7 @@ export default function CollectPayment() {
       concessionReason: reason.trim() || undefined,
       mode,
       reference: reference.trim() || undefined,
+      custom: cleanCustom(custom),
     });
     st.showToast(`Received ${fmtMoney(amt)} · receipt ${pay.receiptNo}`);
     router.replace(`/billing/receipt/${pay.id}`);
@@ -123,15 +130,16 @@ export default function CollectPayment() {
               <Input label="Concession (₹)" value={concession} onChangeText={(t) => setConcession(t.replace(/\D/g, ''))} keyboardType="number-pad" placeholder="0" />
             </FieldRow>
             {conc > 0 && <Input label="Concession reason" required value={reason} onChangeText={setReason} placeholder="e.g. Senior citizen, staff family, HOD approved" />}
-            <ChipSelect label="Mode" value={mode} onChange={setMode} options={MODES.map((m) => ({ value: m, label: m }))} />
+            <ChipSelect label="Mode" value={mode} onChange={setMode} options={modes} />
             {mode !== 'Cash' && (
               <Input
                 label={mode === 'Insurance' ? 'Claim / policy no.' : 'Transaction reference'}
-                required={mode !== 'Insurance'}
+                required={mode === 'UPI' || mode === 'Card'}
                 value={reference}
                 onChangeText={setReference}
               />
             )}
+            <CustomFields form="payment" value={custom} onChange={setCustom} />
             {ledger.due > 0 && (
               <Row wrap gap={8}>
                 <Button small variant="secondary" title="Full due" onPress={() => setAmount(String(ledger.due - conc))} />

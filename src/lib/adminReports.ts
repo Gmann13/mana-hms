@@ -5,18 +5,19 @@
 import { APPT_STATUS, fmtSlot } from '@/components/appointments';
 import { KIND_LABEL, MSG_STATUS } from '@/components/messages';
 import type { IconName } from '@/components/ui';
-import { DEPARTMENTS, deptById, ROLE_LABEL } from '@/data/master';
+import { deptById, ROLE_LABEL } from '@/data/master';
 import type { buildSeed } from '@/data/seed';
-import type { DepartmentId, Role, User, Visit } from '@/data/types';
+import type { CustomValues, Department, DepartmentId, FormId, Masters, Role, User, Visit } from '@/data/types';
 import { ACTION_LABEL } from './accessLog';
 import { visitTotal } from './billing';
 import { CAMPAIGN_STATUS } from './campaigns';
 import { addDays, dayKey } from './format';
 import { isExpired, isExpiring, isLow, locationName } from './inventory';
+import { allOptions, showCustom, sourceName } from './masters';
 import { STATUS_LABEL } from './workflow';
 import type { Cell, CellKind } from './xlsx';
 
-export type ReportData = ReturnType<typeof buildSeed>;
+export type ReportData = ReturnType<typeof buildSeed> & { masters: Masters; departments: Department[] };
 
 export interface ReportCol {
   label: string;
@@ -105,8 +106,19 @@ function context(d: ReportData, f: ReportFilter) {
   };
 }
 
-const sourceName = (d: ReportData, source?: string) =>
-  d.campaigns.find((x) => x.id === source)?.name ?? (source === 'referral' ? 'Referral' : 'Walk-in');
+/** Extra Excel columns for the fields an admin added to a form in Masters. */
+function added(d: ReportData, form: FormId) {
+  const fields = d.masters.fields.filter((x) => x.form === form);
+  return {
+    cols: fields.map((x) => c(x.label, x.type === 'date' ? 'date' : x.type === 'number' ? 'number' : 'text', true)),
+    vals: (custom?: CustomValues): Cell[] =>
+      fields.map((x) => {
+        const v = custom?.[x.id];
+        if (x.type === 'number' && typeof v === 'string') return Number(v);
+        return x.type === 'date' && typeof v === 'string' ? v : showCustom(x, v);
+      }),
+  };
+}
 
 const hours = (from: string, to: string) => (Date.parse(to) - Date.parse(from)) / 3600000;
 const avg = (xs: number[]) => (xs.length ? Math.round((sum(xs, (x) => x) / xs.length) * 10) / 10 : undefined);
@@ -115,14 +127,15 @@ const avg = (xs: number[]) => (xs.length ? Math.round((sum(xs, (x) => x) / xs.le
 
 const patientReport: ReportDef['build'] = (d, f) => {
   const x = context(d, f);
+  const extra = added(d, 'patient');
   const list = d.patients.filter((p) => x.inRange(p.registeredAt) && x.inDept(p.departmentId)).sort((a, b) => a.registeredAt.localeCompare(b.registeredAt));
   const rows = list.map((p) => {
     const acc = x.account(p.id);
     const vs = x.visitsOf.get(p.id) ?? [];
     return [
       p.id, p.name, p.age, p.gender, p.mobile, p.email, p.address, short(p.departmentId), p.registeredAt, x.user(p.registeredBy),
-      p.assignedTo.map((id) => x.user(id)).filter(Boolean).join(', '), sourceName(d, p.source), vs.length, vs.map((v) => v.date).sort().pop(),
-      acc.billed, acc.paid, acc.concession, acc.due,
+      p.assignedTo.map((id) => x.user(id)).filter(Boolean).join(', '), sourceName(p.source, d.campaigns, d.masters), vs.length, vs.map((v) => v.date).sort().pop(),
+      acc.billed, acc.paid, acc.concession, acc.due, ...extra.vals(p.custom),
     ];
   });
   return {
@@ -137,7 +150,7 @@ const patientReport: ReportDef['build'] = (d, f) => {
         cols: [
           c('Patient ID'), c('Name'), c('Age', 'number'), c('Gender'), c('Mobile'), c('Email', 'text', true), c('Address', 'text', true), c('Department'),
           c('Registered', 'date'), c('Registered by', 'text', true), c('Interns', 'text'), c('Source', 'text', true), c('Visits', 'number'), c('Last visit', 'date'),
-          c('Billed', 'money'), c('Paid', 'money', true), c('Concession', 'money', true), c('Due', 'money'),
+          c('Billed', 'money'), c('Paid', 'money', true), c('Concession', 'money', true), c('Due', 'money'), ...extra.cols,
         ],
         rows,
       },
@@ -147,6 +160,7 @@ const patientReport: ReportDef['build'] = (d, f) => {
 
 const internReport: ReportDef['build'] = (d, f) => {
   const x = context(d, f);
+  const extra = added(d, 'account');
   const interns = d.users.filter((u) => u.role === 'intern');
   const ids = new Set(interns.map((u) => u.id));
   const byIntern = groupBy(x.visits, (v) => v.doctorId);
@@ -163,7 +177,7 @@ const internReport: ReportDef['build'] = (d, f) => {
         vs.filter((v) => v.status === 'pending_verification' || v.status === 'pending_approval').length,
         vs.filter((v) => v.status === 'returned').length,
         vs.filter((v) => v.history.some((h) => h.action === 'returned')).length,
-        appts.length, appts.filter((a) => a.status === 'no_show').length, sum(vs, visitTotal),
+        appts.length, appts.filter((a) => a.status === 'no_show').length, sum(vs, visitTotal), ...extra.vals(u.custom),
       ] as Cell[];
     })
     .sort((a, b) => (b[6] as number) - (a[6] as number));
@@ -179,7 +193,7 @@ const internReport: ReportDef['build'] = (d, f) => {
         cols: [
           c('Intern'), c('Batch'), c('Mobile', 'text', true), c('Account', 'text', true), c('Patients registered', 'number'), c('Patients treated', 'number'), c('Visits', 'number'),
           c('Procedures', 'number'), c('Approved', 'number'), c('Awaiting sign-off', 'number'), c('Returned now', 'number'), c('Ever returned', 'number', true),
-          c('Appointments', 'number', true), c('No-shows', 'number', true), c('Value of work', 'money'),
+          c('Appointments', 'number', true), c('No-shows', 'number', true), c('Value of work', 'money'), ...extra.cols,
         ],
         rows,
       },
@@ -200,6 +214,7 @@ const internReport: ReportDef['build'] = (d, f) => {
 
 const doctorReport: ReportDef['build'] = (d, f) => {
   const x = context(d, f);
+  const extra = added(d, 'account');
   const doctors = d.users.filter((u) => DOCTOR_ROLES.includes(u.role) && (f.dept === 'all' || u.departments.includes(f.dept)));
   const ids = new Set(doctors.map((u) => u.id));
   // One line per review a doctor did in the period, with the wait since the record reached them.
@@ -222,7 +237,7 @@ const doctorReport: ReportDef['build'] = (d, f) => {
       const n = (a: string) => mine.filter((r) => r.h.action === a).length;
       return [
         u.name, ROLE_LABEL[u.role], u.title, u.departments.map(short).join(', '), u.mobile, u.active ? 'Active' : 'Deactivated',
-        own.length, sum(own, clinicalCount), n('verified'), n('approved'), n('returned'), avg(mine.map((r) => r.wait)), waitingFor(u), sum(own, visitTotal),
+        own.length, sum(own, clinicalCount), n('verified'), n('approved'), n('returned'), avg(mine.map((r) => r.wait)), waitingFor(u), sum(own, visitTotal), ...extra.vals(u.custom),
       ] as Cell[];
     })
     .sort((a, b) => (b[8] as number) + (b[9] as number) - (a[8] as number) - (a[9] as number));
@@ -238,7 +253,7 @@ const doctorReport: ReportDef['build'] = (d, f) => {
         name: 'Doctors',
         cols: [
           c('Doctor'), c('Role'), c('Title', 'text', true), c('Departments'), c('Mobile', 'text', true), c('Account', 'text', true), c('Own visits', 'number'), c('Own procedures', 'number', true),
-          c('Verified', 'number'), c('Approved', 'number'), c('Returned', 'number'), c('Avg. wait (hours)', 'number'), c('In queue now', 'number'), c('Value of own work', 'money', true),
+          c('Verified', 'number'), c('Approved', 'number'), c('Returned', 'number'), c('Avg. wait (hours)', 'number'), c('In queue now', 'number'), c('Value of own work', 'money', true), ...extra.cols,
         ],
         rows,
       },
@@ -255,6 +270,7 @@ const doctorReport: ReportDef['build'] = (d, f) => {
 
 const appointmentReport: ReportDef['build'] = (d, f) => {
   const x = context(d, f);
+  const extra = added(d, 'appointment');
   const list = d.appointments.filter((a) => x.inRange(a.date) && x.inDept(a.departmentId)).sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
   const n = (s: string) => list.filter((a) => a.status === s).length;
   return {
@@ -269,11 +285,11 @@ const appointmentReport: ReportDef['build'] = (d, f) => {
         name: 'Appointments',
         cols: [
           c('Appointment', 'text', true), c('Date', 'date'), c('Time'), c('Patient ID'), c('Patient'), c('Mobile'), c('Department'), c('With'), c('Purpose'), c('Status'),
-          c('Visit', 'text', true), c('Notes', 'text', true), c('Booked by', 'text', true), c('Booked on', 'datetime', true),
+          c('Visit', 'text', true), c('Notes', 'text', true), c('Booked by', 'text', true), c('Booked on', 'datetime', true), ...extra.cols,
         ],
         rows: list.map((a) => [
           a.id, a.date, fmtSlot(a.time), a.patientId, x.patient(a.patientId)?.name, x.patient(a.patientId)?.mobile, short(a.departmentId), x.user(a.clinicianId), a.purpose,
-          APPT_STATUS[a.status].label, a.visitId, a.notes, x.user(a.createdBy), a.createdAt,
+          APPT_STATUS[a.status].label, a.visitId, a.notes, x.user(a.createdBy), a.createdAt, ...extra.vals(a.custom),
         ]),
       },
     ],
@@ -282,6 +298,7 @@ const appointmentReport: ReportDef['build'] = (d, f) => {
 
 const paymentReport: ReportDef['build'] = (d, f) => {
   const x = context(d, f);
+  const extra = added(d, 'payment');
   const list = d.payments.filter((p) => x.inRange(p.at)).sort((a, b) => a.at.localeCompare(b.at));
   return {
     stats: [
@@ -292,8 +309,8 @@ const paymentReport: ReportDef['build'] = (d, f) => {
     tables: [
       {
         name: 'Payments',
-        cols: [c('Receipt'), c('Date', 'datetime'), c('Patient ID'), c('Patient'), c('Mode'), c('Reference', 'text', true), c('Amount', 'money'), c('Concession', 'money'), c('Concession reason', 'text', true), c('Received by')],
-        rows: list.map((p) => [p.receiptNo, p.at, p.patientId, x.patient(p.patientId)?.name, p.mode, p.reference, p.amount, p.concession, p.concessionReason, x.user(p.receivedBy)]),
+        cols: [c('Receipt'), c('Date', 'datetime'), c('Patient ID'), c('Patient'), c('Mode'), c('Reference', 'text', true), c('Amount', 'money'), c('Concession', 'money'), c('Concession reason', 'text', true), c('Received by'), ...extra.cols],
+        rows: list.map((p) => [p.receiptNo, p.at, p.patientId, x.patient(p.patientId)?.name, p.mode, p.reference, p.amount, p.concession, p.concessionReason, x.user(p.receivedBy), ...extra.vals(p.custom)]),
       },
     ],
   };
@@ -301,6 +318,7 @@ const paymentReport: ReportDef['build'] = (d, f) => {
 
 const visitReport: ReportDef['build'] = (d, f) => {
   const x = context(d, f);
+  const extra = added(d, 'visit');
   return {
     stats: [
       { label: 'Visits', value: x.visits.length },
@@ -313,12 +331,12 @@ const visitReport: ReportDef['build'] = (d, f) => {
         cols: [
           c('Visit'), c('Date', 'datetime'), c('Patient ID'), c('Patient'), c('Department'), c('Type'), c('Recorded by'), c('Complaint', 'text', true), c('Diagnosis'), c('Treatment', 'text', true),
           c('Procedures', 'text', true), c('Medicines', 'text', true), c('Referred to', 'text', true), c('Follow-up', 'date', true), c('Fee', 'money'), c('Status'),
-          c('Verified by', 'text', true), c('Approved by', 'text', true), c('Approved on', 'datetime', true),
+          c('Verified by', 'text', true), c('Approved by', 'text', true), c('Approved on', 'datetime', true), ...extra.cols,
         ],
         rows: x.visits.map((v) => [
           v.id, v.date, v.patientId, x.patient(v.patientId)?.name, short(v.departmentId), v.visitType, x.user(v.doctorId), v.chiefComplaint, v.diagnosis, v.treatment,
           v.procedures.map((p) => p.name + (p.tooth ? ` (${p.tooth})` : '')).join(', '), v.medicines.map((m) => m.name).join(', '), v.referredTo.map(short).join(', '), v.followUpDate, visitTotal(v), STATUS_LABEL[v.status],
-          x.user(v.verifiedBy), x.user(v.approvedBy), v.approvedAt,
+          x.user(v.verifiedBy), x.user(v.approvedBy), v.approvedAt, ...extra.vals(v.custom),
         ]),
       },
     ],
@@ -350,7 +368,7 @@ const duesReport: ReportDef['build'] = (d, f) => {
 const collectionReport: ReportDef['build'] = (d, f) => {
   const x = context(d, f);
   const list = d.payments.filter((p) => x.inRange(p.at));
-  const modes = ['Cash', 'UPI', 'Card', 'Insurance'] as const;
+  const modes = [...new Set([...allOptions(d.masters, 'paymentMode').map((o) => o.value), ...list.map((p) => p.mode)])];
   const table = (name: string, first: ReportCol, groups: [Cell, typeof list][]): ReportTable => ({
     name,
     cols: [first, c('Receipts', 'number'), ...modes.map((m) => c(m, 'money')), c('Total', 'money'), c('Concessions', 'money')],
@@ -375,7 +393,7 @@ const collectionReport: ReportDef['build'] = (d, f) => {
 
 const departmentReport: ReportDef['build'] = (d, f) => {
   const x = context(d, f);
-  const rows = DEPARTMENTS.map((dep) => {
+  const rows = d.departments.map((dep) => {
     const vs = x.visits.filter((v) => v.departmentId === dep.id);
     const appts = d.appointments.filter((a) => a.departmentId === dep.id && x.inRange(a.date));
     const closed = appts.filter((a) => a.status === 'completed' || a.status === 'no_show' || a.status === 'cancelled');
@@ -503,6 +521,7 @@ const followUpReport: ReportDef['build'] = (d, f) => {
 
 const planReport: ReportDef['build'] = (d, f) => {
   const x = context(d, f);
+  const extra = added(d, 'plan');
   const label = { planned: 'Planned', in_progress: 'In progress', done: 'Done' };
   const items = d.plans.flatMap((pl) => pl.items.filter((it) => x.inDept(it.departmentId)).map((it) => ({ pl, it })));
   const open = items.filter((r) => r.it.status !== 'done');
@@ -515,8 +534,8 @@ const planReport: ReportDef['build'] = (d, f) => {
     tables: [
       {
         name: 'Treatment plans',
-        cols: [c('Plan', 'text', true), c('Started', 'date'), c('Patient ID'), c('Patient'), c('Mobile', 'text', true), c('Department'), c('Procedure'), c('Tooth'), c('Status'), c('Fee', 'money'), c('Planned by')],
-        rows: items.map(({ pl, it }) => [pl.id, pl.createdAt, pl.patientId, x.patient(pl.patientId)?.name, x.patient(pl.patientId)?.mobile, short(it.departmentId), it.name, it.tooth, label[it.status], it.fee, x.user(pl.createdBy)]),
+        cols: [c('Plan', 'text', true), c('Started', 'date'), c('Patient ID'), c('Patient'), c('Mobile', 'text', true), c('Department'), c('Procedure'), c('Tooth'), c('Status'), c('Fee', 'money'), c('Planned by'), ...extra.cols],
+        rows: items.map(({ pl, it }) => [pl.id, pl.createdAt, pl.patientId, x.patient(pl.patientId)?.name, x.patient(pl.patientId)?.mobile, short(it.departmentId), it.name, it.tooth, label[it.status], it.fee, x.user(pl.createdBy), ...extra.vals(pl.custom)]),
       },
     ],
   };
@@ -551,6 +570,7 @@ const referralReport: ReportDef['build'] = (d, f) => {
 
 const consentReport: ReportDef['build'] = (d, f) => {
   const x = context(d, f);
+  const extra = added(d, 'consent');
   const list = d.consents.filter((k) => x.inRange(k.signedAt)).sort((a, b) => a.signedAt.localeCompare(b.signedAt));
   const signed = new Set(d.consents.map((k) => k.patientId));
   const missing = [...groupBy(x.visits.filter((v) => clinicalCount(v) > 0 && !signed.has(v.patientId)), (v) => v.patientId)];
@@ -562,8 +582,8 @@ const consentReport: ReportDef['build'] = (d, f) => {
     tables: [
       {
         name: 'Consents',
-        cols: [c('Signed', 'datetime'), c('Patient ID'), c('Patient'), c('Form'), c('Procedure'), c('Signed by'), c('Relation'), c('Language', 'text', true), c('Witness')],
-        rows: list.map((k) => [k.signedAt, k.patientId, x.patient(k.patientId)?.name, k.title, k.procedure, k.signerName, k.relation, k.language, x.user(k.witnessId)]),
+        cols: [c('Signed', 'datetime'), c('Patient ID'), c('Patient'), c('Form'), c('Procedure'), c('Signed by'), c('Relation'), c('Language', 'text', true), c('Witness'), ...extra.cols],
+        rows: list.map((k) => [k.signedAt, k.patientId, x.patient(k.patientId)?.name, k.title, k.procedure, k.signerName, k.relation, k.language, x.user(k.witnessId), ...extra.vals(k.custom)]),
       },
       {
         name: 'Treated without consent form',
@@ -575,6 +595,7 @@ const consentReport: ReportDef['build'] = (d, f) => {
 };
 
 const stockReport: ReportDef['build'] = (d) => {
+  const extra = added(d, 'item');
   const state = (i: ReportData['inventory'][number]) =>
     [i.stock === 0 ? 'Out of stock' : isLow(i) ? 'Low stock' : '', isExpired(i) ? 'Expired' : isExpiring(i) ? 'Expiring soon' : ''].filter(Boolean).join(', ') || 'OK';
   return {
@@ -587,10 +608,10 @@ const stockReport: ReportDef['build'] = (d) => {
     tables: [
       {
         name: 'Stock',
-        cols: [c('Item'), c('Category'), c('Location'), c('Stock', 'number'), c('Unit'), c('Reorder level', 'number'), c('Unit cost', 'money', true), c('Value', 'money'), c('Batch', 'text', true), c('Expiry', 'date'), c('Supplier', 'text', true), c('Status')],
+        cols: [c('Item'), c('Category'), c('Location'), c('Stock', 'number'), c('Unit'), c('Reorder level', 'number'), c('Unit cost', 'money', true), c('Value', 'money'), c('Batch', 'text', true), c('Expiry', 'date'), c('Supplier', 'text', true), c('Status'), ...extra.cols],
         rows: [...d.inventory]
           .sort((a, b) => Number(state(a) === 'OK') - Number(state(b) === 'OK') || a.name.localeCompare(b.name))
-          .map((i) => [i.name, i.category, locationName(i.location), i.stock, i.unit, i.reorderLevel, i.unitCost, i.stock * i.unitCost, i.batch, i.expiry, i.supplier, state(i)]),
+          .map((i) => [i.name, i.category, locationName(i.location), i.stock, i.unit, i.reorderLevel, i.unitCost, i.stock * i.unitCost, i.batch, i.expiry, i.supplier, state(i), ...extra.vals(i.custom)]),
       },
     ],
   };
@@ -598,6 +619,7 @@ const stockReport: ReportDef['build'] = (d) => {
 
 const stockMoveReport: ReportDef['build'] = (d, f) => {
   const x = context(d, f);
+  const extra = added(d, 'stockMove');
   const items = new Map(d.inventory.map((i) => [i.id, i]));
   const list = d.stockMoves.filter((m) => x.inRange(m.at)).sort((a, b) => a.at.localeCompare(b.at));
   const value = (m: (typeof list)[number]) => m.qty * (items.get(m.itemId)?.unitCost ?? 0);
@@ -611,9 +633,9 @@ const stockMoveReport: ReportDef['build'] = (d, f) => {
     tables: [
       {
         name: 'Stock movements',
-        cols: [c('Date', 'datetime'), c('Item'), c('Type'), c('Quantity', 'number'), c('Unit'), c('Issued to'), c('Value', 'money'), c('Note', 'text', true), c('By')],
+        cols: [c('Date', 'datetime'), c('Item'), c('Type'), c('Quantity', 'number'), c('Unit'), c('Issued to'), c('Value', 'money'), c('Note', 'text', true), c('By'), ...extra.cols],
         rows: list.map((m) => [
-          m.at, items.get(m.itemId)?.name, { in: 'Received', out: 'Issued', adjust: 'Adjusted' }[m.type], m.qty, items.get(m.itemId)?.unit, m.departmentId && short(m.departmentId), value(m), m.note, x.user(m.by),
+          m.at, items.get(m.itemId)?.name, { in: 'Received', out: 'Issued', adjust: 'Adjusted' }[m.type], m.qty, items.get(m.itemId)?.unit, m.departmentId && short(m.departmentId), value(m), m.note, x.user(m.by), ...extra.vals(m.custom),
         ]),
       },
       {
@@ -629,12 +651,13 @@ const stockMoveReport: ReportDef['build'] = (d, f) => {
 
 const campaignReport: ReportDef['build'] = (d, f) => {
   const x = context(d, f);
+  const extra = added(d, 'campaign');
   const list = d.campaigns.filter((k) => k.startDate <= f.to && k.endDate >= f.from).sort((a, b) => a.startDate.localeCompare(b.startDate));
   const rows = list.map((k): Cell[] => {
     const came = d.patients.filter((p) => p.source === k.id);
     return [
       k.name, k.type, CAMPAIGN_STATUS[k.status].label, k.startDate, k.endDate, k.location, k.departmentId && short(k.departmentId), k.budget, k.target, k.screened, pct(k.screened, k.target),
-      d.messages.filter((m) => m.campaignId === k.id).length, came.length, sum(came, (p) => x.account(p.id).billed),
+      d.messages.filter((m) => m.campaignId === k.id).length, came.length, sum(came, (p) => x.account(p.id).billed), ...extra.vals(k.custom),
     ];
   });
   return {
@@ -649,7 +672,7 @@ const campaignReport: ReportDef['build'] = (d, f) => {
         name: 'Campaigns',
         cols: [
           c('Campaign'), c('Type'), c('Status'), c('Start', 'date'), c('End', 'date', true), c('Location', 'text', true), c('Department', 'text', true), c('Budget', 'money'), c('Target', 'number'), c('Screened', 'number'),
-          c('% of target', 'number'), c('Messages sent', 'number', true), c('Patients registered', 'number'), c('Billed to them', 'money'),
+          c('% of target', 'number'), c('Messages sent', 'number', true), c('Patients registered', 'number'), c('Billed to them', 'money'), ...extra.cols,
         ],
         rows,
       },

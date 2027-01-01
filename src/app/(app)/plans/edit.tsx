@@ -4,14 +4,16 @@ import { useState } from 'react';
 import { Pressable } from 'react-native';
 
 import { BlockedForm } from '@/components/access';
+import { CustomFields } from '@/components/customFields';
 import { goBack } from '@/components/nav';
 import { ProcedurePicker } from '@/components/procedures';
 import { ToothField } from '@/components/teeth';
 import { Badge, Button, ChipSelect, Divider, Empty, FooterBar, Input, Row, Screen, Section, T } from '@/components/ui';
-import { DEPARTMENTS, deptById } from '@/data/master';
-import type { DepartmentId, PlanItem } from '@/data/types';
+import { deptById } from '@/data/master';
+import type { CustomValues, DepartmentId, PlanItem } from '@/data/types';
 import { canSeePatient } from '@/lib/access';
 import { fmtMoney } from '@/lib/format';
+import { cleanCustom, useDepartmentOptions, useFormSetup } from '@/lib/masters';
 import { C } from '@/lib/theme';
 import { useMe, useStore } from '@/store';
 
@@ -26,8 +28,11 @@ export default function EditPlan() {
 
   const [title, setTitle] = useState(existing?.title ?? 'Treatment plan');
   const [notes, setNotes] = useState(existing?.notes ?? '');
+  const setup = useFormSetup('plan');
+  const [custom, setCustom] = useState<CustomValues>(existing?.custom ?? {});
   const [items, setItems] = useState<PlanItem[]>(existing?.items ?? []);
   const [dept, setDept] = useState<DepartmentId>(patient?.departmentId === 'opd' ? 'endo' : (patient?.departmentId ?? 'endo'));
+  const departments = useDepartmentOptions(dept).filter((d) => d.value !== 'opd');
 
   if (!patient) return <Empty title="Patient not found" />;
   if (!canSeePatient(me, patient)) return <BlockedForm patient={patient} form="Treatment plan" />;
@@ -35,7 +40,9 @@ export default function EditPlan() {
 
   const save = () => {
     if (!items.length) return showToast('Add at least one procedure');
-    const plan = savePlan({ id: existing?.id, patientId: patient.id, title: title.trim() || 'Treatment plan', notes: notes.trim() || undefined, items });
+    const [missing] = setup.check({ notes }, custom);
+    if (missing) return showToast(missing);
+    const plan = savePlan({ id: existing?.id, patientId: patient.id, title: title.trim() || 'Treatment plan', notes: notes.trim() || undefined, items, custom: cleanCustom(custom) });
     showToast(existing ? 'Plan updated' : 'Treatment plan created');
     router.replace(`/plans/${plan.id}`);
   };
@@ -55,7 +62,10 @@ export default function EditPlan() {
       </T>
       <Section title="Plan">
         <Input label="Title" value={title} onChangeText={setTitle} />
-        <Input label="Notes" value={notes} onChangeText={setNotes} multiline placeholder="Sequence, priorities, patient preferences…" />
+        {setup.on('notes') && (
+          <Input label="Notes" required={setup.req('notes')} value={notes} onChangeText={setNotes} multiline placeholder="Sequence, priorities, patient preferences…" />
+        )}
+        <CustomFields form="plan" value={custom} onChange={setCustom} />
       </Section>
       <Section title={`Procedures (${items.length})`}>
         {items.map((it, i) => (
@@ -78,7 +88,7 @@ export default function EditPlan() {
           <T style={{ fontWeight: '800', color: C.primaryDark }}>{fmtMoney(total)}</T>
         </Row>
         <Divider />
-        <ChipSelect label="Department" value={dept} onChange={setDept} options={DEPARTMENTS.filter((d) => d.id !== 'opd').map((d) => ({ value: d.id, label: d.short }))} />
+        <ChipSelect label="Department" value={dept} onChange={setDept} options={departments} />
         <ProcedurePicker
           dept={dept}
           onPick={(p) => setItems((x) => [...x, { code: p.code, name: p.name, fee: p.fee, departmentId: p.departmentId, status: 'planned' }])}

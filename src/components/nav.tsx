@@ -47,7 +47,7 @@ function useInboxCount() {
 }
 
 const isActive = (path: string, href: string) =>
-  path === href || path.startsWith(href + '/') || (href === '/admin/settings' && path.startsWith('/admin/reports/'));
+  path === href || path.startsWith(href + '/') || (href === '/admin/settings' && /^\/admin\/(reports|masters)\//.test(path));
 
 export function BottomNav() {
   const path = usePathname();

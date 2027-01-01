@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { Image } from 'react-native';
 
 import { NotYourPatient } from '@/components/access';
+import { CustomDetails } from '@/components/customFields';
 import { goBack } from '@/components/nav';
 import { Badge, Button, Card, Empty, Row, Screen, T } from '@/components/ui';
 import { userById } from '@/data/master';
@@ -64,6 +65,7 @@ export default function ViewFile() {
           />
         </Card>
       )}
+      <CustomDetails form="attachment" value={file.custom} />
       <Row gap={10} wrap style={{ justifyContent: 'flex-end' }}>
         <Button variant="secondary" icon="folder-open" title="Patient file" onPress={() => router.push(`/patients/${patient.id}`)} />
         {canDelete &&

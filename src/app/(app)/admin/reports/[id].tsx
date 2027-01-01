@@ -4,7 +4,7 @@ import { ScrollView, View } from 'react-native';
 
 import { DateField } from '@/components/pickers';
 import { Button, Card, Chip, ChipSelect, Empty, FieldRow, Row, Screen, SearchBox, T } from '@/components/ui';
-import { DEPARTMENTS, deptById } from '@/data/master';
+import { deptById } from '@/data/master';
 import type { DepartmentId } from '@/data/types';
 import { useLogView } from '@/lib/accessLog';
 import { ADMIN_REPORTS, ALL_TIME, presetRange, PRESETS, type Preset, type ReportDef, type ReportTable } from '@/lib/adminReports';
@@ -128,7 +128,7 @@ ${result.tables
         )}
         {badRange && <T style={{ color: C.danger }}>“From” must be on or before “To”.</T>}
         {def.byDept && (
-          <ChipSelect label="Department" options={[{ value: 'all', label: 'All' }, ...DEPARTMENTS.map((d) => ({ value: d.id, label: d.short }))]} value={dept} onChange={setDept} />
+          <ChipSelect label="Department" options={[{ value: 'all', label: 'All' }, ...data.departments.map((d) => ({ value: d.id, label: d.short }))]} value={dept} onChange={setDept} />
         )}
         {def.search && <SearchBox value={q} onChangeText={setQ} placeholder={def.search} />}
         <Row wrap gap={10} style={{ justifyContent: 'space-between' }}>

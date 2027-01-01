@@ -55,6 +55,7 @@ export default function AppLayout() {
           <Stack.Screen name="sms/compose" options={{ title: 'Message' }} />
           <Stack.Screen name="admin/settings" options={{ title: 'Admin Settings' }} />
           <Stack.Screen name="admin/reports/[id]" options={{ title: 'Report' }} />
+          <Stack.Screen name="admin/masters/[id]" options={{ title: 'Masters' }} />
           <Stack.Screen name="admin/users" options={{ title: 'Accounts' }} />
           <Stack.Screen name="admin/inventory/index" options={{ title: 'Inventory' }} />
           <Stack.Screen name="admin/inventory/[id]" options={{ title: 'Item' }} />

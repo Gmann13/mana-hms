@@ -4,12 +4,13 @@ import { useState } from 'react';
 import { Pressable, View } from 'react-native';
 
 import { BlockedForm } from '@/components/access';
+import { CustomSection } from '@/components/customFields';
 import { goBack } from '@/components/nav';
 import { SignaturePad } from '@/components/signature';
 import { Button, Card, ChipSelect, Empty, FooterBar, Input, Row, Screen, Section, T } from '@/components/ui';
-import { CONSENT_TEMPLATES } from '@/data/master';
-import type { Consent, Signature } from '@/data/types';
+import type { Consent, CustomValues, Signature } from '@/data/types';
 import { canSeePatient } from '@/lib/access';
+import { cleanCustom, useDefaultOption, useFormSetup, useOptions } from '@/lib/masters';
 import { C } from '@/lib/theme';
 import { useMe, useStore } from '@/store';
 
@@ -20,12 +21,18 @@ export default function NewConsent() {
   const addConsent = useStore((s) => s.addConsent);
   const showToast = useStore((s) => s.showToast);
 
-  const [templateId, setTemplateId] = useState(template ?? 'extraction');
-  const tpl = CONSENT_TEMPLATES.find((t) => t.id === templateId)!;
+  const setup = useFormSetup('consent');
+  const forms = useStore((s) => s.masters.consentForms).filter((t) => !t.off);
+  const [templateId, setTemplateId] = useState((forms.find((t) => t.id === (template ?? 'extraction')) ?? forms[0]).id);
+  const tpl = forms.find((t) => t.id === templateId) ?? forms[0];
+  const firstLanguage = useDefaultOption('language', 'English');
+  const [custom, setCustom] = useState<CustomValues>({});
   const minor = (patient?.age ?? 30) < 18;
   const [procedure, setProcedure] = useState('');
-  const [language, setLanguage] = useState(patient?.preferredLanguage ?? 'English');
+  const [language, setLanguage] = useState(patient?.preferredLanguage ?? firstLanguage);
+  const languages = useOptions('language', language);
   const [relation, setRelation] = useState<Consent['relation']>(minor ? 'Parent' : 'Self');
+  const relations = useOptions('relation', relation);
   const [signerName, setSignerName] = useState(minor ? '' : (patient?.name ?? ''));
   const [explained, setExplained] = useState(false);
   const [signature, setSignature] = useState<Signature | undefined>();
@@ -38,9 +45,11 @@ export default function NewConsent() {
     if (!signerName.trim()) return setError('Enter the name of the person signing');
     if (!explained) return setError('Confirm that the procedure was explained');
     if (!signature) return setError('Signature is required');
+    const [missing] = setup.check({ procedure }, custom);
+    if (missing) return setError(missing);
     const c = addConsent({
       patientId: patient.id,
-      templateId,
+      templateId: tpl.id,
       title: tpl.title,
       procedure: procedure.trim() || tpl.title,
       body: tpl.body,
@@ -48,6 +57,7 @@ export default function NewConsent() {
       signerName: signerName.trim(),
       relation,
       signature,
+      custom: cleanCustom(custom),
     });
     showToast('Consent signed and saved');
     router.replace(`/consent/${c.id}`);
@@ -71,12 +81,14 @@ export default function NewConsent() {
         </View>
       )}
       <Section title="Consent form">
-        <ChipSelect label="Form" value={templateId} onChange={setTemplateId} options={CONSENT_TEMPLATES.map((t) => ({ value: t.id, label: t.title }))} />
-        <Input label="Procedure / tooth" value={procedure} onChangeText={setProcedure} placeholder={`e.g. ${tpl.title} wrt 38`} />
+        <ChipSelect label="Form" value={tpl.id} onChange={setTemplateId} options={forms.map((t) => ({ value: t.id, label: t.title }))} />
+        {setup.on('procedure') && (
+          <Input label="Procedure / tooth" required={setup.req('procedure')} value={procedure} onChangeText={setProcedure} placeholder={`e.g. ${tpl.title} wrt 38`} />
+        )}
         <Card style={{ backgroundColor: '#F8FAFC' }}>
           <T style={{ lineHeight: 22 }}>{tpl.body}</T>
         </Card>
-        <ChipSelect label="Explained in" value={language} onChange={setLanguage} options={['English', 'Hindi', 'Marathi'].map((l) => ({ value: l, label: l }))} />
+        <ChipSelect label="Explained in" value={language} onChange={setLanguage} options={languages} />
         <Pressable onPress={() => setExplained(!explained)} style={{ flexDirection: 'row', gap: 10, alignItems: 'flex-start' }}>
           <Ionicons name={explained ? 'checkbox' : 'square-outline'} size={22} color={explained ? C.primary : C.muted} />
           <T style={{ flex: 1 }}>
@@ -85,6 +97,7 @@ export default function NewConsent() {
           </T>
         </Pressable>
       </Section>
+      <CustomSection form="consent" value={custom} onChange={setCustom} />
       <Section title="Signed by">
         <ChipSelect
           label="Relation to patient"
@@ -94,7 +107,7 @@ export default function NewConsent() {
             if (r === 'Self') setSignerName(patient.name);
             else if (signerName === patient.name) setSignerName('');
           }}
-          options={(['Self', 'Parent', 'Guardian', 'Spouse'] as const).map((r) => ({ value: r, label: r }))}
+          options={relations}
         />
         <Input label="Name of person signing" required value={signerName} onChangeText={setSignerName} />
         {minor && <T variant="small">Patient is a minor; a parent or guardian must sign.</T>}

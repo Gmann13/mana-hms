@@ -1,5 +1,6 @@
-import type { Department, DepartmentId, Procedure, Role, User } from './types';
+import type { Department, DepartmentId, Masters, Procedure, Role, User } from './types';
 
+/** The departments the app starts with. Screens read the live list from the store. */
 export const DEPARTMENTS: Department[] = [
   { id: 'opd', name: 'OPD / Screening', short: 'OPD' },
   { id: 'omr', name: 'Oral Medicine & Radiology', short: 'OMR' },
@@ -13,7 +14,12 @@ export const DEPARTMENTS: Department[] = [
   { id: 'opath', name: 'Oral Pathology', short: 'OPath' },
 ];
 
-export const deptById = (id: DepartmentId) => DEPARTMENTS.find((d) => d.id === id)!;
+let departments: Department[] = DEPARTMENTS;
+/** Kept in sync with the store, where admins add, rename and hide departments. */
+export const setDepartmentRegistry = (list: Department[]) => {
+  departments = list;
+};
+export const deptById = (id: DepartmentId): Department => departments.find((d) => d.id === id) ?? { id, name: id, short: id };
 
 export const ROLE_LABEL: Record<Role, string> = {
   admin: 'Admin',
@@ -82,21 +88,6 @@ export const PROCEDURES: Procedure[] = [
   { code: 'PFS', name: 'Pit & Fissure Sealant', departmentId: 'phd', fee: 400, perTooth: true },
 ];
 
-export const MEDICAL_CONDITIONS = [
-  'Diabetes',
-  'Hypertension',
-  'Cardiac disease',
-  'Asthma',
-  'Thyroid disorder',
-  'Bleeding disorder',
-  'Epilepsy',
-  'Pregnancy',
-  'Hepatitis',
-  'HIV',
-  'Tuberculosis',
-  'Kidney disease',
-];
-
 export const COMMON_MEDICINES = [
   { name: 'Amoxicillin 500 mg', dose: '1 cap', frequency: 'TDS', duration: '5 days' },
   { name: 'Ibuprofen 400 mg', dose: '1 tab', frequency: 'TDS after food', duration: '3 days' },
@@ -155,6 +146,14 @@ export const CONSENT_TEMPLATES: { id: string; title: string; body: string }[] = 
       'case presentations and publications, with my identity kept confidential.',
   },
 ];
+
+export const defaultMasters = (): Masters => ({
+  lists: {},
+  builtIn: {},
+  fields: [],
+  medicines: COMMON_MEDICINES.map((m) => ({ ...m })),
+  consentForms: CONSENT_TEMPLATES.map((t) => ({ ...t })),
+});
 
 export const DEFAULT_RX_TEMPLATES = [
   {

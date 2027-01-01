@@ -1,6 +1,7 @@
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 
 import { NotYourPatient } from '@/components/access';
+import { CustomDetails } from '@/components/customFields';
 import { Button, Card, Divider, Empty, Field, FieldRow, Row, Screen, T } from '@/components/ui';
 import { userById } from '@/data/master';
 import { canSeePatient } from '@/lib/access';
@@ -74,6 +75,7 @@ export default function Receipt() {
           <T style={{ fontWeight: '800' }}>{fmtMoney(ledger.due)}</T>
         </Row>
       </Card>
+      <CustomDetails form="payment" value={pay.custom} />
       <Row gap={10} wrap style={{ justifyContent: 'flex-end' }}>
         <Button variant="secondary" icon="folder-open" title="Patient file" onPress={() => router.push(`/patients/${patient.id}`)} />
         <Button icon="print" title="Print / share" onPress={print} />

@@ -3,11 +3,12 @@ import { Platform, View } from 'react-native';
 
 import { BarChart, BarList, ChartCard, Table } from '@/components/charts';
 import { Button, Card, Chip, Row, Screen, Stat, T } from '@/components/ui';
-import { DEPARTMENTS, deptById, ROLE_LABEL, userById } from '@/data/master';
+import { deptById, ROLE_LABEL, userById } from '@/data/master';
 import type { DepartmentId } from '@/data/types';
 import { useVisibleIds } from '@/lib/access';
 import { visitTotal } from '@/lib/billing';
 import { addDays, dayKey, fmtDate, fmtMoney } from '@/lib/format';
+import { sourceName } from '@/lib/masters';
 import { esc, printHtml, printPage } from '@/lib/print';
 import { useMe, useStore } from '@/store';
 
@@ -58,8 +59,7 @@ export default function Reports() {
 
     const sources = new Map<string, number>();
     patients.forEach((p) => {
-      const c = st.campaigns.find((x) => x.id === p.source);
-      const k = c ? c.name : p.source === 'referral' ? 'Referral' : 'Walk-in';
+      const k = sourceName(p.source, st.campaigns, st.masters);
       sources.set(k, (sources.get(k) ?? 0) + 1);
     });
 
@@ -94,7 +94,7 @@ export default function Reports() {
       noShowRate: closedAppts.length ? Math.round((closedAppts.filter((a) => a.status === 'no_show').length / closedAppts.length) * 100) : 0,
       visitsPerDay: perDay((d) => visits.filter((v) => dayKey(v.date) === d).length),
       collectedPerDay: perDay((d) => payments.filter((p) => dayKey(p.at) === d).reduce((s, p) => s + p.amount, 0)),
-      byDept: DEPARTMENTS.map((d) => ({ label: d.name, value: visits.filter((v) => v.departmentId === d.id).length })).filter((x) => x.value).sort((a, b) => b.value - a.value),
+      byDept: st.departments.map((d) => ({ label: d.name, value: visits.filter((v) => v.departmentId === d.id).length })).filter((x) => x.value).sort((a, b) => b.value - a.value),
       topProcs: [...procs.entries()].map(([label, x]) => ({ label, value: x.n, fee: x.fee })).sort((a, b) => b.value - a.value).slice(0, 8),
       modes: [...modes.entries()].map(([label, value]) => ({ label, value })).sort((a, b) => b.value - a.value),
       sources: [...sources.entries()].map(([label, value]) => ({ label, value })).sort((a, b) => b.value - a.value),
@@ -104,7 +104,7 @@ export default function Reports() {
       avgHours,
       log,
     };
-  }, [st.visits, st.patients, st.payments, st.appointments, st.campaigns, st.users, range, dept, me, isIntern, visible]);
+  }, [st.visits, st.patients, st.payments, st.appointments, st.campaigns, st.users, st.departments, st.masters, range, dept, me, isIntern, visible]);
 
   const rangeLabel = `${fmtDate(r.start)} – ${fmtDate(new Date().toISOString())}`;
 
@@ -158,7 +158,7 @@ export default function Reports() {
         <View style={{ width: 10 }} />
         {!isIntern && me.role !== 'admin' && <Chip label="My departments" selected={dept === 'mine'} onPress={() => setDept('mine')} />}
         <Chip label="All departments" selected={dept === 'all'} onPress={() => setDept('all')} />
-        {DEPARTMENTS.map((d) => (
+        {st.departments.map((d) => (
           <Chip key={d.id} label={d.short} selected={dept === d.id} onPress={() => setDept(d.id)} />
         ))}
       </Row>

@@ -1,17 +1,18 @@
 import { useMemo, useState } from 'react';
 import { View } from 'react-native';
 
+import { CustomFields } from '@/components/customFields';
 import { Sheet } from '@/components/pickers';
 import { Avatar, Badge, Button, Card, Chip, ChipSelect, Empty, FieldRow, Input, Row, Screen, SearchBox, T } from '@/components/ui';
-import { DEPARTMENTS, ROLE_LABEL } from '@/data/master';
+import { ROLE_LABEL } from '@/data/master';
 import type { DepartmentId, Role, User } from '@/data/types';
 import { fmtDate } from '@/lib/format';
+import { cleanCustom, useDepartmentOptions, useFormSetup } from '@/lib/masters';
 import { C } from '@/lib/theme';
 import { useMe, useStore } from '@/store';
 
 type Draft = Omit<User, 'id' | 'createdAt' | 'active'> & { id?: string; active?: boolean };
 const ROLES: Role[] = ['intern', 'pg', 'faculty', 'hod', 'admin'];
-const ALL_DEPTS = DEPARTMENTS.map((d) => d.id);
 const defaultTitle: Record<Role, string> = { intern: 'Intern', pg: 'PG · Year 1', faculty: 'MDS · Lecturer', hod: 'HOD', admin: 'Administrator' };
 
 /** Admin: create and manage logins for students and staff. */
@@ -25,6 +26,9 @@ export default function Accounts() {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [bulk, setBulk] = useState<{ text: string; batch: string } | null>(null);
   const [error, setError] = useState('');
+  const setup = useFormSetup('account');
+  const allDepartments = useStore((s) => s.departments);
+  const departments = useDepartmentOptions(draft?.departments);
 
   const list = useMemo(() => {
     const t = q.trim().toLowerCase();
@@ -40,7 +44,10 @@ export default function Accounts() {
     if (!draft.name.trim()) return setError('Name is required');
     if (draft.mobile && !/^\d{10}$/.test(draft.mobile)) return setError('Mobile must be 10 digits');
     if ((draft.role === 'pg' || draft.role === 'faculty' || draft.role === 'hod') && !draft.departments.length) return setError('Choose at least one department');
-    const clean = { ...draft, name: draft.name.trim(), departments: draft.role === 'intern' || draft.role === 'admin' ? ALL_DEPTS : draft.departments };
+    const student = draft.role === 'intern' || draft.role === 'pg';
+    const [missing] = setup.check({ mobile: draft.mobile, email: draft.email, batch: student ? draft.batch : 'not needed' }, draft.custom);
+    if (missing) return setError(missing);
+    const clean = { ...draft, custom: cleanCustom(draft.custom), name: draft.name.trim(), departments: draft.role === 'intern' || draft.role === 'admin' ? allDepartments.map((d) => d.id) : draft.departments };
     if (draft.id) {
       updateUser(draft.id, clean);
       showToast('Account updated');
@@ -129,14 +136,17 @@ export default function Accounts() {
                 required
                 value={draft.departments}
                 onChange={(d: DepartmentId[]) => setDraft({ ...draft, departments: d })}
-                options={DEPARTMENTS.map((d) => ({ value: d.id, label: d.short }))}
+                options={departments}
               />
             )}
             <FieldRow>
-              <Input label="Mobile" value={draft.mobile ?? ''} onChangeText={(t) => setDraft({ ...draft, mobile: t.replace(/\D/g, '').slice(0, 10) })} keyboardType="phone-pad" />
-              <Input label="Email" value={draft.email ?? ''} onChangeText={(t) => setDraft({ ...draft, email: t })} keyboardType="email-address" autoCapitalize="none" />
+              {setup.on('mobile') && <Input label="Mobile" required={setup.req('mobile')} value={draft.mobile ?? ''} onChangeText={(t) => setDraft({ ...draft, mobile: t.replace(/\D/g, '').slice(0, 10) })} keyboardType="phone-pad" />}
+              {setup.on('email') && <Input label="Email" required={setup.req('email')} value={draft.email ?? ''} onChangeText={(t) => setDraft({ ...draft, email: t })} keyboardType="email-address" autoCapitalize="none" />}
             </FieldRow>
-            {(draft.role === 'intern' || draft.role === 'pg') && <Input label="Batch" value={draft.batch ?? ''} onChangeText={(t) => setDraft({ ...draft, batch: t })} placeholder="e.g. Intern 2026" />}
+            {(draft.role === 'intern' || draft.role === 'pg') && setup.on('batch') && (
+              <Input label="Batch" required={setup.req('batch')} value={draft.batch ?? ''} onChangeText={(t) => setDraft({ ...draft, batch: t })} placeholder="e.g. Intern 2026" />
+            )}
+            <CustomFields form="account" value={draft.custom} onChange={(custom) => setDraft({ ...draft, custom })} />
             <T variant="small">With the backend, the user receives an invite by SMS/email to set their password.</T>
             <Row gap={10} style={{ justifyContent: 'flex-end' }}>
               {draft.id && draft.id !== me.id && (

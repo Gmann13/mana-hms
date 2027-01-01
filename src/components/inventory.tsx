@@ -1,8 +1,9 @@
 import { useState } from 'react';
 
-import { DEPARTMENTS } from '@/data/master';
 import type { InventoryItem, ItemCategory } from '@/data/types';
+import { cleanCustom, useDepartmentOptions, useFormSetup, useOptions } from '@/lib/masters';
 import { useStore } from '@/store';
+import { CustomFields } from './customFields';
 import { DateField } from './pickers';
 import { Button, ChipSelect, FieldRow, Input, T } from './ui';
 
@@ -22,11 +23,17 @@ export function ItemForm({ value, onDone }: { value: Omit<InventoryItem, 'id'> &
   const showToast = useStore((s) => s.showToast);
   const [f, setF] = useState(value);
   const [error, setError] = useState('');
+  const setup = useFormSetup('item');
+  const categories = useOptions('itemCategory', f.category);
+  const departments = useDepartmentOptions(f.location === 'Central store' ? undefined : f.location);
+  const expires = f.category !== 'Instrument' && f.category !== 'Equipment';
   const num = (t: string) => Number(t.replace(/[^\d]/g, '')) || 0;
 
   const save = () => {
     if (!f.name.trim() || !f.unit.trim()) return setError('Name and unit are required');
-    saveItem({ ...f, name: f.name.trim() });
+    const [missing] = setup.check({ batch: f.batch, supplier: f.supplier, expiry: expires ? f.expiry : 'not needed' }, f.custom);
+    if (missing) return setError(missing);
+    saveItem({ ...f, name: f.name.trim(), custom: cleanCustom(f.custom) });
     showToast(f.id ? 'Item updated' : 'Item added');
     onDone();
   };
@@ -39,7 +46,7 @@ export function ItemForm({ value, onDone }: { value: Omit<InventoryItem, 'id'> &
         label="Category"
         value={f.category}
         onChange={(c: ItemCategory) => setF({ ...f, category: c })}
-        options={(['Medicine', 'Consumable', 'Instrument', 'Equipment'] as const).map((c) => ({ value: c, label: c }))}
+        options={categories}
       />
       <FieldRow basis={120}>
         <Input label="Unit" required value={f.unit} onChangeText={(t) => setF({ ...f, unit: t })} placeholder="box, strip…" />
@@ -51,15 +58,16 @@ export function ItemForm({ value, onDone }: { value: Omit<InventoryItem, 'id'> &
         label="Location"
         value={f.location}
         onChange={(l) => setF({ ...f, location: l })}
-        options={[{ value: 'Central store' as const, label: 'Central store' }, ...DEPARTMENTS.map((d) => ({ value: d.id, label: d.short }))]}
+        options={[{ value: 'Central store', label: 'Central store' }, ...departments]}
       />
       <FieldRow>
-        <Input label="Batch" value={f.batch ?? ''} onChangeText={(t) => setF({ ...f, batch: t || undefined })} />
-        <Input label="Supplier" value={f.supplier ?? ''} onChangeText={(t) => setF({ ...f, supplier: t || undefined })} />
+        {setup.on('batch') && <Input label="Batch" required={setup.req('batch')} value={f.batch ?? ''} onChangeText={(t) => setF({ ...f, batch: t || undefined })} />}
+        {setup.on('supplier') && <Input label="Supplier" required={setup.req('supplier')} value={f.supplier ?? ''} onChangeText={(t) => setF({ ...f, supplier: t || undefined })} />}
       </FieldRow>
-      {(f.category === 'Medicine' || f.category === 'Consumable') && (
-        <DateField label="Expiry" value={f.expiry} onChange={(d) => setF({ ...f, expiry: d })} clearable placeholder="No expiry" />
+      {expires && setup.on('expiry') && (
+        <DateField label="Expiry" required={setup.req('expiry')} value={f.expiry} onChange={(d) => setF({ ...f, expiry: d })} clearable placeholder="No expiry" />
       )}
+      <CustomFields form="item" value={f.custom} onChange={(custom) => setF({ ...f, custom })} />
       <Button title="Save item" icon="checkmark" onPress={save} />
     </>
   );

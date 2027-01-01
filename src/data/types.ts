@@ -1,6 +1,9 @@
+/** Built-in values plus any an admin adds in Masters. */
+type Open<V extends string> = V | (string & {});
+
 export type Role = 'admin' | 'hod' | 'faculty' | 'pg' | 'intern';
 
-export type DepartmentId =
+export type BuiltInDepartmentId =
   | 'opd'
   | 'omr'
   | 'oms'
@@ -11,14 +14,19 @@ export type DepartmentId =
   | 'pedo'
   | 'phd'
   | 'opath';
+export type DepartmentId = Open<BuiltInDepartmentId>;
 
 export interface Department {
   id: DepartmentId;
   name: string;
   short: string;
+  /** Hidden from forms; existing records keep it. */
+  off?: boolean;
 }
 
 export interface User {
+  /** Answers to fields added in Masters, by field id. */
+  custom?: CustomValues;
   id: string;
   name: string;
   role: Role;
@@ -34,9 +42,11 @@ export interface User {
   createdAt?: string;
 }
 
-export type Gender = 'Male' | 'Female' | 'Other';
+export type Gender = Open<'Male' | 'Female' | 'Other'>;
 
 export interface Patient {
+  /** Answers to fields added in Masters, by field id. */
+  custom?: CustomValues;
   /** Format DDMMYYYY + daily sequence, e.g. 1012202601 */
   id: string;
   name: string;
@@ -52,7 +62,7 @@ export interface Patient {
   allergies?: string;
   currentMedications?: string;
   preferredLanguage?: string;
-  contactPreference?: 'SMS' | 'WhatsApp' | 'Call';
+  contactPreference?: Open<'SMS' | 'WhatsApp' | 'Call'>;
   consentGiven: boolean;
   consentAt?: string;
   registeredAt: string; // ISO datetime
@@ -65,7 +75,7 @@ export interface Patient {
 
 export type VisitStatus = 'pending_verification' | 'pending_approval' | 'approved' | 'returned';
 
-export type VisitType = 'OPD Checkup' | 'Consultation' | 'Treatment' | 'Follow-up' | 'Emergency' | 'Review';
+export type VisitType = Open<'OPD Checkup' | 'Consultation' | 'Treatment' | 'Follow-up' | 'Emergency' | 'Review'>;
 
 export interface Vitals {
   bp?: string; // "120/80"
@@ -98,6 +108,8 @@ export interface VisitEvent {
 }
 
 export interface Visit {
+  /** Answers to fields added in Masters, by field id. */
+  custom?: CustomValues;
   id: string;
   patientId: string;
   date: string; // ISO datetime of visit
@@ -129,6 +141,8 @@ export interface Visit {
 }
 
 export interface Procedure {
+  /** Answers to fields added in Masters, by field id. */
+  custom?: CustomValues;
   code: string;
   name: string;
   departmentId: DepartmentId;
@@ -141,6 +155,8 @@ export interface Procedure {
 export type AppointmentStatus = 'scheduled' | 'checked_in' | 'completed' | 'cancelled' | 'no_show';
 
 export interface Appointment {
+  /** Answers to fields added in Masters, by field id. */
+  custom?: CustomValues;
   id: string;
   patientId: string;
   departmentId: DepartmentId;
@@ -157,9 +173,11 @@ export interface Appointment {
   createdAt: string;
 }
 
-export type PaymentMode = 'Cash' | 'UPI' | 'Card' | 'Insurance';
+export type PaymentMode = Open<'Cash' | 'UPI' | 'Card' | 'Insurance'>;
 
 export interface Payment {
+  /** Answers to fields added in Masters, by field id. */
+  custom?: CustomValues;
   id: string;
   receiptNo: string;
   patientId: string;
@@ -172,9 +190,11 @@ export interface Payment {
   receivedBy: string;
 }
 
-export type AttachmentType = 'X-ray' | 'Report' | 'Photo' | 'Case paper' | 'Consent' | 'Other';
+export type AttachmentType = Open<'X-ray' | 'Report' | 'Photo' | 'Case paper' | 'Consent' | 'Other'>;
 
 export interface Attachment {
+  /** Answers to fields added in Masters, by field id. */
+  custom?: CustomValues;
   id: string;
   patientId: string;
   visitId?: string;
@@ -193,6 +213,8 @@ export interface Signature {
 }
 
 export interface Consent {
+  /** Answers to fields added in Masters, by field id. */
+  custom?: CustomValues;
   id: string;
   patientId: string;
   templateId: string;
@@ -201,7 +223,7 @@ export interface Consent {
   body: string;
   language: string;
   signerName: string;
-  relation: 'Self' | 'Parent' | 'Guardian' | 'Spouse';
+  relation: Open<'Self' | 'Parent' | 'Guardian' | 'Spouse'>;
   signature: Signature;
   witnessId: string;
   signedAt: string;
@@ -215,6 +237,8 @@ export interface PlanItem extends ProcedureLine {
 }
 
 export interface TreatmentPlan {
+  /** Answers to fields added in Masters, by field id. */
+  custom?: CustomValues;
   id: string;
   patientId: string;
   title: string;
@@ -225,6 +249,8 @@ export interface TreatmentPlan {
 }
 
 export interface RxTemplate {
+  /** Answers to fields added in Masters, by field id. */
+  custom?: CustomValues;
   id: string;
   name: string;
   departmentId: DepartmentId;
@@ -234,9 +260,11 @@ export interface RxTemplate {
 
 /* ---------- Phase 3 ---------- */
 
-export type ItemCategory = 'Medicine' | 'Consumable' | 'Instrument' | 'Equipment';
+export type ItemCategory = Open<'Medicine' | 'Consumable' | 'Instrument' | 'Equipment'>;
 
 export interface InventoryItem {
+  /** Answers to fields added in Masters, by field id. */
+  custom?: CustomValues;
   id: string;
   name: string;
   category: ItemCategory;
@@ -251,6 +279,8 @@ export interface InventoryItem {
 }
 
 export interface StockMove {
+  /** Answers to fields added in Masters, by field id. */
+  custom?: CustomValues;
   id: string;
   itemId: string;
   type: 'in' | 'out' | 'adjust';
@@ -261,10 +291,12 @@ export interface StockMove {
   at: string;
 }
 
-export type CampaignType = 'Dental camp' | 'School screening' | 'Awareness' | 'Recall';
+export type CampaignType = Open<'Dental camp' | 'School screening' | 'Awareness' | 'Recall'>;
 export type CampaignStatus = 'draft' | 'scheduled' | 'active' | 'completed';
 
 export interface Campaign {
+  /** Answers to fields added in Masters, by field id. */
+  custom?: CustomValues;
   id: string;
   name: string;
   type: CampaignType;
@@ -318,4 +350,48 @@ export interface SmsTemplate {
   kind: MessageKind;
   name: string;
   body: string; // placeholders: {name} {date} {time} {dept} {amount} {hospital}
+}
+
+/* ---------- Masters (form setup, managed by admins) ---------- */
+
+export type FormId =
+  | 'patient' | 'visit' | 'appointment' | 'payment' | 'consent' | 'attachment' | 'plan'
+  | 'procedure' | 'rxTemplate' | 'item' | 'stockMove' | 'campaign' | 'account';
+
+export type ListId =
+  | 'gender' | 'bloodGroup' | 'medicalConditions' | 'source' | 'language' | 'contactPreference' | 'visitType'
+  | 'timeSlots' | 'paymentMode' | 'attachmentType' | 'relation' | 'itemCategory' | 'campaignType';
+
+export interface MasterOption {
+  value: string; // what records store
+  label: string;
+  off?: boolean; // hidden from forms
+}
+
+export interface CustomField {
+  id: string;
+  form: FormId;
+  label: string;
+  type: 'text' | 'multiline' | 'number' | 'date' | 'choice' | 'multi' | 'yesno';
+  options?: string[]; // for 'choice' and 'multi'
+  required?: boolean;
+  off?: boolean;
+}
+export type CustomValues = Record<string, string | string[]>;
+
+export interface ConsentForm {
+  id: string;
+  title: string;
+  body: string;
+  off?: boolean;
+}
+
+export interface Masters {
+  /** Only lists the admin has changed; the rest use the defaults in lib/masters.ts. */
+  lists: Partial<Record<ListId, MasterOption[]>>;
+  /** Rules for standard fields, keyed "form.field". */
+  builtIn: Record<string, { off?: boolean; required?: boolean }>;
+  fields: CustomField[];
+  medicines: Medicine[];
+  consentForms: ConsentForm[];
 }

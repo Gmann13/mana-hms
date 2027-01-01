@@ -5,6 +5,7 @@
 import { addDays, dayKey, makePatientId } from '@/lib/format';
 import { CONSENT_TEMPLATES, DEFAULT_RX_TEMPLATES, HOSPITAL, PROCEDURES, SEED_USERS as USERS, SMS_TEMPLATES_SEED, TIME_SLOTS, deptById } from './master';
 import type {
+  BuiltInDepartmentId,
   AccessEntry,
   Appointment,
   Attachment,
@@ -54,7 +55,7 @@ interface Template {
   followUpDays?: number;
 }
 
-const TEMPLATES: Record<Exclude<DepartmentId, 'opd' | 'omr'>, Template[]> = {
+const TEMPLATES: Record<Exclude<BuiltInDepartmentId, 'opd' | 'omr'>, Template[]> = {
   endo: [
     {
       complaint: 'Pain in lower right back tooth since 1 week',

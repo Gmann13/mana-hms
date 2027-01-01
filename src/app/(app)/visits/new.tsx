@@ -4,20 +4,21 @@ import { useState } from 'react';
 import { Pressable, TextInput, View } from 'react-native';
 
 import { BlockedForm } from '@/components/access';
+import { CustomSection } from '@/components/customFields';
 import { goBack } from '@/components/nav';
 import { DateField } from '@/components/pickers';
 import { ProcedurePicker } from '@/components/procedures';
 import { ToothField, ToothSelector } from '@/components/teeth';
 import { Badge, Button, Card, Chip, ChipSelect, Columns, Divider, Empty, FieldRow, FooterBar, Input, Row, Screen, Section, T } from '@/components/ui';
-import { COMMON_MEDICINES, DEPARTMENTS, deptById } from '@/data/master';
-import type { DepartmentId, Medicine, ProcedureLine, VisitType, Vitals } from '@/data/types';
+import { deptById } from '@/data/master';
+import type { CustomValues, DepartmentId, Medicine, ProcedureLine, VisitType, Vitals } from '@/data/types';
 import { canSeePatient } from '@/lib/access';
 import { dayKey, fmtMoney, toDate } from '@/lib/format';
+import { cleanCustom, useDefaultOption, useDepartmentOptions, useFormSetup, useOptions } from '@/lib/masters';
 import { C } from '@/lib/theme';
 import { initialStatus, STATUS_LABEL } from '@/lib/workflow';
 import { useMe, useStore } from '@/store';
 
-const VISIT_TYPES: VisitType[] = ['OPD Checkup', 'Consultation', 'Treatment', 'Follow-up', 'Review', 'Emergency'];
 const pad = (n: number) => String(n).padStart(2, '0');
 
 export default function VisitForm() {
@@ -31,12 +32,18 @@ export default function VisitForm() {
   const rxTemplates = useStore((s) => s.rxTemplates);
   const appointment = useStore((s) => s.appointments.find((a) => a.id === appointmentId));
 
+  const setup = useFormSetup('visit');
+  const { on, req } = setup;
+  const quickMedicines = useStore((s) => s.masters.medicines);
+  const firstType = useDefaultOption('visitType', appointment?.fromVisitId ? 'Follow-up' : patient?.departmentId === 'opd' ? 'OPD Checkup' : 'Treatment');
+  const [custom, setCustom] = useState<CustomValues>(existing?.custom ?? {});
+
   const start = existing ? new Date(existing.date) : new Date();
   const [date, setDate] = useState<string | undefined>(dayKey(start));
   const [time, setTime] = useState(`${pad(start.getHours())}:${pad(start.getMinutes())}`);
   const [dept, setDept] = useState<DepartmentId>(existing?.departmentId ?? appointment?.departmentId ?? patient?.departmentId ?? 'opd');
   const [visitType, setVisitType] = useState<VisitType>(
-    existing?.visitType ?? (appointment?.fromVisitId ? 'Follow-up' : patient?.departmentId === 'opd' ? 'OPD Checkup' : 'Treatment'),
+    existing?.visitType ?? firstType,
   );
   const [vitals, setVitals] = useState<Vitals>(existing?.vitals ?? {});
   const [clin, setClin] = useState({
@@ -56,6 +63,9 @@ export default function VisitForm() {
   const [referredTo, setReferredTo] = useState<DepartmentId[]>(existing?.referredTo ?? []);
   const [followUp, setFollowUp] = useState<string | undefined>(existing?.followUpDate);
   const [errors, setErrors] = useState<string[]>([]);
+  const visitTypes = useOptions('visitType', visitType);
+  const departments = useDepartmentOptions(dept);
+  const referTo = useDepartmentOptions(referredTo).filter((d) => d.value !== 'opd' && d.value !== dept);
 
   if (!patient) return <Empty title="Patient not found" />;
   if (!canSeePatient(me, patient)) return <BlockedForm patient={patient} form="Visit" />;
@@ -71,6 +81,7 @@ export default function VisitForm() {
     if (!d) e.push('Choose the visit date');
     if (!tm || Number(tm[1]) > 23 || Number(tm[2]) > 59) e.push('Time must be HH:MM (24h)');
     if (!clin.chiefComplaint.trim()) e.push('Chief complaint is required');
+    e.push(...setup.check({ ...clin, ...vitals, teeth, referredTo, followUpDate: followUp }, custom));
     setErrors(e);
     if (e.length) return;
 
@@ -88,6 +99,7 @@ export default function VisitForm() {
       medicines: medicines.filter((m) => m.name.trim()),
       referredTo,
       followUpDate: followUp,
+      custom: cleanCustom(custom),
     };
     if (existing) {
       updateVisit(existing.id, draft);
@@ -164,31 +176,31 @@ export default function VisitForm() {
               <DateField label="Date" required value={date} onChange={setDate} />
               <Input label="Time" required value={time} onChangeText={setTime} placeholder="HH:MM" />
             </FieldRow>
-            <ChipSelect label="Department" required value={dept} onChange={setDept} options={DEPARTMENTS.map((d) => ({ value: d.id, label: d.short }))} />
-            <ChipSelect label="Visit type" required value={visitType} onChange={setVisitType} options={VISIT_TYPES.map((t) => ({ value: t, label: t }))} />
+            <ChipSelect label="Department" required value={dept} onChange={setDept} options={departments} />
+            <ChipSelect label="Visit type" required value={visitType} onChange={setVisitType} options={visitTypes} />
           </Section>
 
-          <Section title="Vital signs">
+          {(['bp', 'pulse', 'bloodSugar', 'temperature', 'spo2', 'weight'] as const).some(on) && <Section title="Vital signs">
             <FieldRow basis={110}>
-              <Input label="BP (mmHg)" value={vitals.bp ?? ''} onChangeText={setV('bp')} placeholder="120/80" />
-              <Input label="Pulse (/min)" value={vitals.pulse ?? ''} onChangeText={setV('pulse')} keyboardType="number-pad" />
-              <Input label="Blood sugar (mg/dL)" value={vitals.bloodSugar ?? ''} onChangeText={setV('bloodSugar')} keyboardType="number-pad" />
+              {on('bp') && <Input label="BP (mmHg)" required={req('bp')} value={vitals.bp ?? ''} onChangeText={setV('bp')} placeholder="120/80" />}
+              {on('pulse') && <Input label="Pulse (/min)" required={req('pulse')} value={vitals.pulse ?? ''} onChangeText={setV('pulse')} keyboardType="number-pad" />}
+              {on('bloodSugar') && <Input label="Blood sugar (mg/dL)" required={req('bloodSugar')} value={vitals.bloodSugar ?? ''} onChangeText={setV('bloodSugar')} keyboardType="number-pad" />}
             </FieldRow>
             <FieldRow basis={110}>
-              <Input label="Temp (°F)" value={vitals.temperature ?? ''} onChangeText={setV('temperature')} keyboardType="decimal-pad" />
-              <Input label="SpO₂ (%)" value={vitals.spo2 ?? ''} onChangeText={setV('spo2')} keyboardType="number-pad" />
-              <Input label="Weight (kg)" value={vitals.weight ?? ''} onChangeText={setV('weight')} keyboardType="decimal-pad" />
+              {on('temperature') && <Input label="Temp (°F)" required={req('temperature')} value={vitals.temperature ?? ''} onChangeText={setV('temperature')} keyboardType="decimal-pad" />}
+              {on('spo2') && <Input label="SpO₂ (%)" required={req('spo2')} value={vitals.spo2 ?? ''} onChangeText={setV('spo2')} keyboardType="number-pad" />}
+              {on('weight') && <Input label="Weight (kg)" required={req('weight')} value={vitals.weight ?? ''} onChangeText={setV('weight')} keyboardType="decimal-pad" />}
             </FieldRow>
-          </Section>
+          </Section>}
 
           <Section title="Clinical notes">
             <Input label="Chief complaint" required value={clin.chiefComplaint} onChangeText={setC('chiefComplaint')} multiline />
-            <ToothSelector value={teeth} onChange={setTeeth} />
-            <Input label="Clinical notes / history" value={clin.clinicalNotes} onChangeText={setC('clinicalNotes')} multiline />
-            <Input label="Observations / examination" value={clin.observations} onChangeText={setC('observations')} multiline />
-            <Input label="Investigations suggested" value={clin.investigations} onChangeText={setC('investigations')} placeholder="e.g. IOPA wrt 46, OPG" />
-            <Input label="Diagnosis" value={clin.diagnosis} onChangeText={setC('diagnosis')} multiline />
-            <Input label="Treatment done" value={clin.treatment} onChangeText={setC('treatment')} multiline />
+            {on('teeth') && <ToothSelector value={teeth} onChange={setTeeth} />}
+            {on('clinicalNotes') && <Input label="Clinical notes / history" required={req('clinicalNotes')} value={clin.clinicalNotes} onChangeText={setC('clinicalNotes')} multiline />}
+            {on('observations') && <Input label="Observations / examination" required={req('observations')} value={clin.observations} onChangeText={setC('observations')} multiline />}
+            {on('investigations') && <Input label="Investigations suggested" required={req('investigations')} value={clin.investigations} onChangeText={setC('investigations')} placeholder="e.g. IOPA wrt 46, OPG" />}
+            {on('diagnosis') && <Input label="Diagnosis" required={req('diagnosis')} value={clin.diagnosis} onChangeText={setC('diagnosis')} multiline />}
+            {on('treatment') && <Input label="Treatment done" required={req('treatment')} value={clin.treatment} onChangeText={setC('treatment')} multiline />}
           </Section>
         </View>
 
@@ -239,7 +251,7 @@ export default function VisitForm() {
             )}
             <T variant="label">Quick add</T>
             <Row wrap gap={6}>
-              {COMMON_MEDICINES.map((m) => (
+              {quickMedicines.map((m) => (
                 <Chip key={m.name} label={m.name} icon="add" onPress={() => setMedicines((x) => [...x, { ...m }])} />
               ))}
             </Row>
@@ -268,18 +280,22 @@ export default function VisitForm() {
           </Section>
 
           <Section title="Advice, referral & follow-up">
-            <Input label="Advice" value={clin.advice} onChangeText={setC('advice')} multiline />
-            <Input label="Remarks" value={clin.remarks} onChangeText={setC('remarks')} />
-            <Input label="Referred by" value={clin.referredBy} onChangeText={setC('referredBy')} placeholder="e.g. OPD, Dr. name, external clinic" />
-            <ChipSelect
+            {on('advice') && <Input label="Advice" required={req('advice')} value={clin.advice} onChangeText={setC('advice')} multiline />}
+            {on('remarks') && <Input label="Remarks" required={req('remarks')} value={clin.remarks} onChangeText={setC('remarks')} />}
+            {on('referredBy') && <Input label="Referred by" required={req('referredBy')} value={clin.referredBy} onChangeText={setC('referredBy')} placeholder="e.g. OPD, Dr. name, external clinic" />}
+            {on('referredTo') && <ChipSelect
               label="Refer to department"
+              required={req('referredTo')}
               value={referredTo}
               onChange={setReferredTo}
-              options={DEPARTMENTS.filter((d) => d.id !== 'opd' && d.id !== dept).map((d) => ({ value: d.id, label: d.short }))}
-            />
-            <DateField label="Follow-up date" value={followUp} onChange={setFollowUp} minDate={dayKey(new Date())} quick={[3, 7, 14, 30]} clearable placeholder="No follow-up" />
+              options={referTo}
+            />}
+            {on('followUpDate') && (
+              <DateField label="Follow-up date" required={req('followUpDate')} value={followUp} onChange={setFollowUp} minDate={dayKey(new Date())} quick={[3, 7, 14, 30]} clearable placeholder="No follow-up" />
+            )}
             {followUp && <T variant="small">After saving, book it from the visit record or Schedule → Follow-ups to book.</T>}
           </Section>
+          <CustomSection form="visit" value={custom} onChange={setCustom} />
         </View>
       </Columns>
     </Screen>

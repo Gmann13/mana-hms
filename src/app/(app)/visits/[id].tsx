@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { View } from 'react-native';
 
 import { NotYourPatient } from '@/components/access';
+import { CustomDetails } from '@/components/customFields';
 import { visitTotal } from '@/components/domain';
 import { summarizeTeeth, toothLabel } from '@/components/teeth';
 import { Badge, Button, Card, Columns, Empty, Field, FieldRow, FooterBar, Input, Row, Screen, Section, StatusBadge, T } from '@/components/ui';
@@ -215,6 +216,7 @@ ${v.followUpDate ? `<p><span class="muted">Review on:</span> <b>${fmtDate(v.foll
           </Section>
         </View>
       </Columns>
+      <CustomDetails form="visit" value={v.custom} />
 
       <Row gap={10} wrap style={{ justifyContent: 'flex-end' }}>
         {v.followUpDate && !followUpBooked && (

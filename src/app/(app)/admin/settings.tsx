@@ -4,6 +4,7 @@ import { View } from 'react-native';
 
 import { Card, Empty, Row, Screen, T, type IconName } from '@/components/ui';
 import { ADMIN_REPORTS, type ReportDef } from '@/lib/adminReports';
+import { FORMS } from '@/lib/masters';
 import { C } from '@/lib/theme';
 import { useMe } from '@/store';
 
@@ -24,7 +25,12 @@ const MANAGE: Tile[] = [
 ];
 const GROUPS: ReportDef['group'][] = ['Main reports', 'Money', 'Clinical', 'Operations', 'Security'];
 
-/** Admin home: downloadable reports, then everything the admin manages. */
+const MASTERS: Tile[] = [
+  { title: 'Departments', text: 'Add, rename or hide departments', icon: 'business', href: '/admin/masters/departments' },
+  ...FORMS.map((f) => ({ title: f.title, text: f.text, icon: f.icon, href: `/admin/masters/${f.id}` })),
+];
+
+/** Admin home: downloadable reports, form setup, then everything else the admin manages. */
 export default function AdminSettings() {
   const me = useMe()!;
   if (me.role !== 'admin') return <Empty icon="lock-closed-outline" title="Admins only" />;
@@ -42,6 +48,12 @@ export default function AdminSettings() {
           tiles={ADMIN_REPORTS.filter((r) => r.group === g).map((r) => ({ title: r.title, text: r.text, icon: r.icon, href: `/admin/reports/${r.id}` }))}
         />
       ))}
+      <View style={{ height: 6 }} />
+      <View style={{ gap: 2 }}>
+        <T variant="h2">Masters</T>
+        <T variant="muted">Choose a form to change its dropdown options, show or hide fields, and add your own.</T>
+      </View>
+      <Tiles tiles={MASTERS} />
       <View style={{ height: 6 }} />
       <T variant="h2">Manage</T>
       <Tiles tiles={MANAGE} />

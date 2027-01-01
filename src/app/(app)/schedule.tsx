@@ -5,7 +5,7 @@ import { Pressable, ScrollView, View } from 'react-native';
 import { AppointmentRow } from '@/components/appointments';
 import { Calendar } from '@/components/pickers';
 import { Button, Card, Chip, Columns, Empty, Row, Screen, Section, T } from '@/components/ui';
-import { DEPARTMENTS, deptById } from '@/data/master';
+import { deptById } from '@/data/master';
 import type { DepartmentId } from '@/data/types';
 import { useVisibleIds } from '@/lib/access';
 import { addDays, dayKey, fmtDate, toDate } from '@/lib/format';
@@ -24,6 +24,7 @@ const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 export default function Schedule() {
   const me = useMe()!;
   const appointments = useStore((s) => s.appointments);
+  const departments = useStore((s) => s.departments);
   const visits = useStore((s) => s.visits);
   const patients = useStore((s) => s.patients);
   const visible = useVisibleIds();
@@ -67,7 +68,7 @@ export default function Schedule() {
     <Row wrap gap={6}>
       {me.role !== 'intern' && me.role !== 'admin' && <Chip label="My departments" selected={dept === 'mine'} onPress={() => setDept('mine')} />}
       <Chip label="All" selected={dept === 'all'} onPress={() => setDept('all')} />
-      {DEPARTMENTS.filter((d) => d.id !== 'opd').map((d) => (
+      {departments.filter((d) => d.id !== 'opd').map((d) => (
         <Chip key={d.id} label={d.short} selected={dept === d.id} onPress={() => setDept(d.id)} />
       ))}
     </Row>

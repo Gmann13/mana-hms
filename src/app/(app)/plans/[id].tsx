@@ -2,6 +2,7 @@ import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { View } from 'react-native';
 
 import { NotYourPatient } from '@/components/access';
+import { CustomDetails } from '@/components/customFields';
 import { toothLabel } from '@/components/teeth';
 import { Badge, Button, Card, Empty, Row, Screen, T } from '@/components/ui';
 import { deptById, userById } from '@/data/master';
@@ -62,6 +63,7 @@ export default function PlanView() {
         {plan.notes && <T>{plan.notes}</T>}
       </Card>
 
+      <CustomDetails form="plan" value={plan.custom} />
       {plan.items.map((it, i) => {
         const st = ITEM_STATUS[it.status];
         const appt = appointments.find((a) => a.planItem?.planId === plan.id && a.planItem.index === i && a.status === 'scheduled');
